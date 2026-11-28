@@ -431,3 +431,32 @@ def periodo_peor_drawdown(curvas: dict[int, pd.Series]) -> dict:
     return {"fold": fold, "pico": pico, "valle": valle,
             "recuperacion": recuperadas.index[0] if len(recuperadas) else None,
             "maximo_drawdown": float(caida.min()), "dias_de_caida": (valle - pico) / pd.Timedelta(days=1)}
+
+
+def correlacion_con_btc(curvas: dict[int, pd.Series], precios: dict[int, pd.Series],
+                        bitacoras: dict[int, pd.DataFrame]) -> pd.DataFrame:
+    """Correlación entre los rendimientos del agente y los de BTC en prueba (3.9.3), por fold y juntos.
+
+    Si la correlación y la beta son altas y el agente pasa casi todo el tiempo en largo, en realidad
+    es una posición larga filtrada. Se reporta la correlación horaria y la diaria (la horaria tiene
+    mucho ruido), la beta horaria y la fracción del tiempo en cada posición. Después de una ruina la
+    curva queda plana y esas horas cuentan como rendimiento cero.
+    """
+    def fila(nombre, agente: pd.Series, btc: pd.Series, posicion: pd.Series, diarios: pd.DataFrame) -> dict:
+        return {"fold": nombre, "correlacion_horaria": agente.corr(btc), "correlacion_diaria": diarios.corr().iat[0, 1],
+                "beta_horaria": agente.cov(btc) / btc.var(), "fraccion_largo": (posicion == 1).mean(),
+                "fraccion_corto": (posicion == -1).mean(), "fraccion_plano": (posicion == 0).mean()}
+
+    filas, horarios, diarios_todos, posiciones = [], [], [], []
+    for fold, curva in curvas.items():
+        btc = precios[fold].reindex(curva.index)
+        horario = pd.concat([curva.pct_change(), btc.pct_change()], axis=1, keys=["agente", "btc"]).dropna()
+        diario = pd.concat([curva, btc], axis=1, keys=["agente", "btc"]).resample("D").last().pct_change().dropna()
+        posicion = posiciones_por_barra(bitacoras[fold], curva.index)
+        filas.append(fila(str(fold), horario["agente"], horario["btc"], posicion, diario))
+        horarios.append(horario)
+        diarios_todos.append(diario)
+        posiciones.append(posicion)
+    juntos = pd.concat(horarios)
+    filas.append(fila("todos", juntos["agente"], juntos["btc"], pd.concat(posiciones), pd.concat(diarios_todos)))
+    return pd.DataFrame(filas)

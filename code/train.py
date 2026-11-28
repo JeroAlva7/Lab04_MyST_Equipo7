@@ -317,3 +317,31 @@ def guardar_resultados_validacion(resultados: pd.DataFrame, fold: int, carpeta: 
     ruta = carpeta / f"validation_results_fold_{fold}.csv"
     tabla.to_csv(ruta, index=False)
     return ruta
+
+
+# Ablación por familias (sección 3.5 y pregunta 7): el algoritmo principal con la configuración elegida
+# en validación se reentrena quitando del estado una familia de data.FAMILIAS a la vez, con las mismas
+# semillas y pasos. "ninguna" es el modelo completo de la búsqueda, que se reutiliza sin reentrenar.
+# Las barreras del entorno usan sigma_ewma sin normalizar (parte.volatilidad), así que quitar la familia
+# de creencia del estado no cambia el stop-loss ni el take-profit, solo lo que ve el agente.
+def ablacion_en_fold(datos: pd.DataFrame, fold: int, cierres_sp500: pd.Series, config: int,
+                     algoritmo: str = ALGORITMO_PRINCIPAL, semillas=SEMILLAS, pasos: int = PASOS,
+                     carpeta: Path = RUTA_MODELOS) -> pd.DataFrame:
+    """Métricas en validación y prueba del modelo completo y de cada variante sin una familia."""
+    partes, _ = data.preparar_fold(datos, fold)
+    hp = REJILLA[algoritmo][config]
+    base = carpeta / f"fold_{fold}" / algoritmo / f"config_{config}"
+    curvas = {parte: evaluate.benchmarks(partes[parte].barras, cierres_sp500) for parte in ("validacion", "prueba")}
+    filas = []
+    for familia, quitadas in [("ninguna", [])] + list(data.FAMILIAS.items()):
+        opciones = {} if familia == "ninguna" else {"variables": [v for v in data.VARIABLES if v not in quitadas]}
+        for semilla in semillas:
+            destino = base / f"semilla_{semilla}" if familia == "ninguna" else base / f"sin_{familia}" / f"semilla_{semilla}"
+            modelo, meta = entrenar(algoritmo, partes["entrenamiento"], semilla, pasos, destino, hp, **opciones)
+            for parte in ("validacion", "prueba"):
+                filas.append({"fold": fold, "algoritmo": algoritmo, "config": config, "sin_familia": familia,
+                              "semilla": semilla, "parte": parte,
+                              **evaluar_modelo(modelo, partes[parte], curvas[parte], **opciones)})
+            estado = "reutilizado" if meta["reutilizado"] else f"{meta['segundos']:.0f} s"
+            print(f"   fold {fold}, sin {familia}, semilla {semilla}: {estado}", flush=True)
+    return pd.DataFrame(filas)

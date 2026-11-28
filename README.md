@@ -74,7 +74,7 @@ pipeline corra con un solo comando, sin descargas manuales.
 
 ## Instalación
 
-Requiere Python 3.12.
+Requiere Python 3.12 o 3.13 (se probó con 3.12 en Windows y con 3.13 en macOS).
 
 ```powershell
 py -3.12 -m venv .venv
@@ -99,10 +99,29 @@ pytest
 3. Evaluación en prueba de la configuración elegida de cada algoritmo, con sus 3 semillas, contra las líneas
    base y los dos benchmarks: `trade_log_fold_k.csv`, `training_curves_fold_k.png`,
    `equity_curves_test_fold_k.png` y `metrics_summary.csv`.
+4. Análisis de operaciones en prueba del algoritmo principal con la semilla del proyecto (sección 3.9):
+   `worst_trades_test.csv` (las tres operaciones con mayor pérdida y el estado al entrar),
+   `worst_drawdown_test.png` (precio y acciones del agente en su peor drawdown) y `correlation_btc_test.csv`.
+5. Experimentos: ablación por familias de variables con el algoritmo principal (60 modelos más: 5 familias,
+   4 folds, 3 semillas) y sensibilidad a la regla intrabarra y al retraso de una barra, que evalúa los modelos
+   ya entrenados sin reentrenarlos: `ablation_results.csv`, `ablation_summary.csv`,
+   `sensitivity_results.csv` y `sensitivity_summary.csv`.
 
 Los modelos se guardan en `models/`, que no se sube al repositorio. Si `main.py` se vuelve a correr, los
 modelos con la misma configuración se cargan en vez de entrenarse otra vez y todo el pipeline tarda unos
 minutos; para reentrenar todo se borra `models/`. Desde un clon limpio se entrena todo.
+
+### Reproducibilidad entre computadoras
+
+Con la misma semilla, `main.py` da exactamente los mismos resultados en la misma computadora. En otra
+computadora (otro sistema operativo o procesador) los datos, el entorno, las líneas base, los benchmarks y el
+análisis exploratorio salen iguales (a lo más cambia el decimal 15), pero los modelos no: PyTorch usa en cada procesador librerías de álgebra
+lineal que suman en distinto orden, así que los pesos difieren en los últimos decimales. En reinforcement
+learning esa diferencia crece, porque basta con que dos acciones casi empaten para que el agente elija otra,
+recorra otra trayectoria y aprenda de otros datos. Al correr el pipeline en Windows y en macOS cambiaron la
+configuración elegida en tres de los cuatro folds y el Sharpe medio de prueba en cerca de una décima, mucho
+menos que la desviación entre semillas en la misma computadora (de 0.6 a 0.9); las conclusiones fueron las mismas. Los
+artefactos de `artifacts/` salen todos de una misma corrida.
 
 ## Datos
 

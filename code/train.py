@@ -345,3 +345,36 @@ def ablacion_en_fold(datos: pd.DataFrame, fold: int, cierres_sp500: pd.Series, c
             estado = "reutilizado" if meta["reutilizado"] else f"{meta['segundos']:.0f} s"
             print(f"   fold {fold}, sin {familia}, semilla {semilla}: {estado}", flush=True)
     return pd.DataFrame(filas)
+
+
+# Sensibilidades (pregunta 6): los modelos elegidos, ya entrenados, se evalúan en prueba cambiando un
+# supuesto del simulador a la vez. No se reentrena: la pregunta es qué pasa si el supuesto con el que se
+# entrenó resulta falso al operar. "base" es la evaluación de etapa_prueba.
+ESCENARIOS_SENSIBILIDAD = {
+    "base": {},
+    "take_profit_primero": {"regla_intrabarra": "take_profit_primero"},  # el supuesto optimista
+    "retraso_1_barra": {"retraso_barras": 1},  # el agente decide con los datos de la barra anterior
+}
+
+
+def sensibilidad_en_fold(datos: pd.DataFrame, fold: int, cierres_sp500: pd.Series, elegidas: dict[str, int],
+                         semillas=SEMILLAS, pasos: int = PASOS, carpeta: Path = RUTA_MODELOS) -> pd.DataFrame:
+    """Métricas en prueba de cada modelo elegido (algoritmo y semilla) en cada escenario.
+
+    operaciones_ambiguas cuenta las barras en las que cabían el stop y el take-profit a la vez: solo en
+    ellas importa la regla intrabarra. Con retraso, la curva del agente empieza una barra después que la
+    de los benchmarks, una diferencia de una hora en un año de prueba.
+    """
+    partes, _ = data.preparar_fold(datos, fold)
+    prueba = partes["prueba"]
+    curvas = evaluate.benchmarks(prueba.barras, cierres_sp500)
+    filas = []
+    for algoritmo, por_semilla in modelos_elegidos(fold, partes, elegidas, semillas, pasos, carpeta).items():
+        for semilla, (modelo, _) in por_semilla.items():
+            for escenario, opciones in ESCENARIOS_SENSIBILIDAD.items():
+                entorno = EntornoTrading(prueba, inicio_aleatorio=False, **opciones)
+                curva, bitacora = evaluate.correr_politica(entorno, politica_del_modelo(modelo))
+                filas.append({"fold": fold, "algoritmo": algoritmo, "semilla": semilla, "escenario": escenario,
+                              "operaciones_ambiguas": entorno.operaciones_ambiguas,
+                              **evaluate.metricas(curva, bitacora, curvas)})
+    return pd.DataFrame(filas)

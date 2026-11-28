@@ -402,3 +402,32 @@ def peores_operaciones(bitacoras: dict[int, pd.DataFrame], observaciones: dict[i
                       **variables.loc[decision, vistas.columns].add_prefix("valor_").to_dict(),
                       **vistas.loc[decision].add_prefix("z_").to_dict()})
     return pd.DataFrame(filas)
+
+
+def posiciones_por_barra(bitacora: pd.DataFrame, indice: pd.DatetimeIndex) -> pd.Series:
+    """Posición del agente en cada barra (+1 largo, 0 plano, -1 corto), reconstruida de la bitácora.
+
+    Una operación ocupa las barras desde la de entrada (se llena en su apertura) hasta la anterior a
+    la salida (la salida es el fin de la barra en la que se cerró).
+    """
+    posicion = pd.Series(0, index=indice, name="posicion")
+    for _, operacion in bitacora.iterrows():
+        posicion[(indice >= operacion["entrada"]) & (indice < operacion["salida"])] = operacion["direccion"]
+    return posicion
+
+
+def periodo_peor_drawdown(curvas: dict[int, pd.Series]) -> dict:
+    """El mayor drawdown de prueba entre todos los folds (3.9.2): fold, pico, valle y recuperación.
+
+    El pico es el máximo de la curva antes del valle; la recuperación, la primera barra después del
+    valle que vuelve al nivel del pico (None si no se recuperó antes de que terminara la prueba).
+    """
+    caidas = {fold: drawdown(curva) for fold, curva in curvas.items()}
+    fold = min(caidas, key=lambda f: caidas[f].min())
+    curva, caida = curvas[fold], caidas[fold]
+    valle = caida.idxmin()
+    pico = curva.loc[:valle].idxmax()
+    recuperadas = curva.loc[valle:][curva.loc[valle:] >= curva[pico]]
+    return {"fold": fold, "pico": pico, "valle": valle,
+            "recuperacion": recuperadas.index[0] if len(recuperadas) else None,
+            "maximo_drawdown": float(caida.min()), "dias_de_caida": (valle - pico) / pd.Timedelta(days=1)}

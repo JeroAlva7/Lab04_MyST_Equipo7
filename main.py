@@ -13,6 +13,8 @@ Etapas (se agregan conforme se implementan los módulos de code/):
        sus tres semillas, contra las líneas base y los dos benchmarks (code/evaluate.py, code/plots.py):
        artifacts/trade_log_fold_k.csv, training_curves_fold_k.png, equity_curves_test_fold_k.png y
        metrics_summary.csv.
+    4. Análisis de operaciones (sección 3.9) del algoritmo principal con la semilla del proyecto:
+       artifacts/worst_trades_test.csv, worst_drawdown_test.png y correlation_btc_test.csv.
 
 Los modelos quedan en models/ (fuera del repositorio) y se reutilizan si ya existen con la misma
 configuración, así volver a correr main.py no repite el entrenamiento. Desde un clon limpio se
@@ -118,6 +120,35 @@ def etapa_prueba(datos: pd.DataFrame, elegidas: dict[int, dict[str, int]]) -> pd
     return tabla
 
 
+def etapa_operaciones(datos: pd.DataFrame, elegidas: dict[int, dict[str, int]]) -> None:
+    """Análisis de operaciones en prueba (sección 3.9): el agente de artifacts/trade_log_fold_k.csv.
+
+    Las tres operaciones con mayor pérdida de todos los folds con el estado al entrar, el periodo del
+    peor drawdown con el precio y las acciones del agente, y la correlación de sus rendimientos con BTC.
+    """
+    variables = data.calcular_variables(datos)
+    curvas, bitacoras, precios, observaciones = {}, {}, {}, {}
+    for fold in data.FOLDS:
+        partes, _ = data.preparar_fold(datos, fold)
+        principal = {train.ALGORITMO_PRINCIPAL: elegidas[fold][train.ALGORITMO_PRINCIPAL]}
+        modelos = train.modelos_elegidos(fold, partes, principal, semillas=(data.SEMILLA,))
+        modelo, _ = modelos[train.ALGORITMO_PRINCIPAL][data.SEMILLA]
+        entorno = EntornoTrading(partes["prueba"], inicio_aleatorio=False)
+        curvas[fold], bitacoras[fold] = evaluate.correr_politica(entorno, train.politica_del_modelo(modelo))
+        precios[fold], observaciones[fold] = partes["prueba"].barras["close"], partes["prueba"].observaciones
+    carpeta = evaluate.RUTA_ARTEFACTOS
+    rutas = [carpeta / "worst_trades_test.csv", carpeta / "correlation_btc_test.csv"]
+    evaluate.peores_operaciones(bitacoras, observaciones, variables).to_csv(rutas[0], index=False)
+    evaluate.correlacion_con_btc(curvas, precios, bitacoras).to_csv(rutas[1], index=False)
+    periodo = evaluate.periodo_peor_drawdown(curvas)
+    fold = periodo["fold"]
+    posiciones = evaluate.posiciones_por_barra(bitacoras[fold], curvas[fold].index)
+    rutas.append(plots.grafica_peor_drawdown(periodo, precios[fold], posiciones, bitacoras[fold], curvas[fold],
+                                             carpeta / "worst_drawdown_test.png"))
+    for ruta in rutas:
+        print(f"   {ruta.relative_to(RAIZ)}", flush=True)
+
+
 def main() -> None:
     """Ejecuta el pipeline completo."""
     inicio = time.perf_counter()
@@ -128,6 +159,8 @@ def main() -> None:
     elegidas = etapa_validacion(datos)
     print("3. Evaluación en prueba", flush=True)
     etapa_prueba(datos, elegidas)
+    print("4. Análisis de operaciones", flush=True)
+    etapa_operaciones(datos, elegidas)
     print(f"Tiempo total: {time.perf_counter() - inicio:.0f} s")
 
 

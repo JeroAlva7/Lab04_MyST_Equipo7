@@ -372,3 +372,33 @@ def guardar_sensibilidad(resultados: pd.DataFrame, carpeta: Path = RUTA_ARTEFACT
     resultados.to_csv(corridas, index=False)
     resumen_sensibilidad(resultados).to_csv(resumen, index=False)
     return corridas, resumen
+
+
+# Análisis de operaciones (sección 3.9) del algoritmo principal con la semilla del proyecto, el mismo
+# agente de artifacts/trade_log_fold_k.csv.
+def leer_bitacora(fold: int, carpeta: Path = RUTA_ARTEFACTOS) -> pd.DataFrame:
+    """Lee artifacts/trade_log_fold_k.csv con las fechas como fechas."""
+    return pd.read_csv(carpeta / f"trade_log_fold_{fold}.csv", parse_dates=["entrada", "salida"])
+
+
+def peores_operaciones(bitacoras: dict[int, pd.DataFrame], observaciones: dict[int, pd.DataFrame],
+                       variables: pd.DataFrame, n: int = 3) -> pd.DataFrame:
+    """Las n operaciones con mayor pérdida en prueba de todos los folds y el estado al entrar (3.9.1).
+
+    La pérdida se mide como fracción del capital al abrir, porque cada fold empieza con su propio
+    capital. El estado es el de la hora de la decisión, la última barra cerrada antes de la entrada:
+    valor_* son las variables sin normalizar (para interpretarlas) y z_* lo que vio el agente.
+    Al decidir una entrada el agente siempre está plano, así que la parte física del estado es cero.
+    """
+    todas = pd.concat([b.assign(fold=f) for f, b in bitacoras.items()], ignore_index=True)
+    capital_apertura = todas["tamano"] * todas["precio_entrada"] / (1 - COSTO_POR_LADO)
+    todas = todas.assign(rendimiento_neto=todas["pnl_neto"] / capital_apertura,
+                         duracion_h=(todas["salida"] - todas["entrada"]) / pd.Timedelta(hours=1))
+    filas = []
+    for _, operacion in todas.nsmallest(n, "rendimiento_neto").iterrows():
+        vistas = observaciones[operacion["fold"]]
+        decision = vistas.index[vistas.index < operacion["entrada"]][-1]
+        filas.append({**operacion.to_dict(), "hora_decision": decision,
+                      **variables.loc[decision, vistas.columns].add_prefix("valor_").to_dict(),
+                      **vistas.loc[decision].add_prefix("z_").to_dict()})
+    return pd.DataFrame(filas)

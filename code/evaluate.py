@@ -345,3 +345,30 @@ def guardar_ablacion(resultados: pd.DataFrame, carpeta: Path = RUTA_ARTEFACTOS) 
     resultados.to_csv(corridas, index=False)
     resumen_ablacion(resultados).to_csv(resumen, index=False)
     return corridas, resumen
+
+
+def resumen_sensibilidad(resultados: pd.DataFrame) -> pd.DataFrame:
+    """Efecto de cada supuesto (pregunta 6): media entre semillas por fold y algoritmo, y entre folds.
+
+    cambio_* es la diferencia contra el escenario base con el mismo modelo, así que mide solo el efecto
+    del supuesto y no el ruido entre semillas.
+    """
+    tabla = resultados.assign(sharpe=resultados["sharpe"].fillna(0.0))
+    base = tabla[tabla["escenario"] == "base"].set_index(["fold", "algoritmo", "semilla"])
+    referencia = base.loc[list(zip(tabla["fold"], tabla["algoritmo"], tabla["semilla"]))]
+    for metrica in ("sharpe", "retorno_total", "maximo_drawdown"):
+        tabla[f"cambio_{metrica}"] = tabla[metrica].to_numpy() - referencia[metrica].to_numpy()
+    columnas = ["operaciones_ambiguas", "operaciones", "sharpe", "retorno_total", "maximo_drawdown",
+                "cambio_sharpe", "cambio_retorno_total", "cambio_maximo_drawdown"]
+    resumen = tabla.groupby(["algoritmo", "escenario", "fold"])[columnas].mean().reset_index()
+    entre_folds = resumen.groupby(["algoritmo", "escenario"])[columnas].mean().reset_index().assign(fold="media")
+    return pd.concat([resumen.astype({"fold": str}), entre_folds], ignore_index=True)
+
+
+def guardar_sensibilidad(resultados: pd.DataFrame, carpeta: Path = RUTA_ARTEFACTOS) -> tuple[Path, Path]:
+    """Escribe artifacts/sensitivity_results.csv (cada corrida) y artifacts/sensitivity_summary.csv."""
+    carpeta.mkdir(parents=True, exist_ok=True)
+    corridas, resumen = carpeta / "sensitivity_results.csv", carpeta / "sensitivity_summary.csv"
+    resultados.to_csv(corridas, index=False)
+    resumen_sensibilidad(resultados).to_csv(resumen, index=False)
+    return corridas, resumen

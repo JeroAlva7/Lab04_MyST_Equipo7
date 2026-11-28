@@ -318,3 +318,30 @@ def guardar_tabla_metricas(tabla: pd.DataFrame, carpeta: Path = RUTA_ARTEFACTOS)
     ruta = carpeta / "metrics_summary.csv"
     tabla.to_csv(ruta, index=False)
     return ruta
+
+
+def resumen_ablacion(resultados: pd.DataFrame) -> pd.DataFrame:
+    """Aporte de cada familia de variables (pregunta 7), por fold, parte y entre folds.
+
+    Promedia entre semillas el Sharpe y el retorno total de cada variante y los compara con el modelo
+    completo ("ninguna"): un cambio negativo al quitar una familia significa que esa familia ayudaba.
+    Un agente siempre plano no tiene Sharpe y cuenta como 0, igual que en la búsqueda.
+    """
+    tabla = resultados.assign(sharpe=resultados["sharpe"].fillna(0.0))
+    resumen = tabla.groupby(["parte", "fold", "sin_familia"])[["sharpe", "retorno_total", "operaciones"]].mean().reset_index()
+    completo = resumen[resumen["sin_familia"] == "ninguna"].set_index(["parte", "fold"])
+    referencia = completo.loc[list(zip(resumen["parte"], resumen["fold"]))]
+    for metrica in ("sharpe", "retorno_total"):
+        resumen[f"cambio_{metrica}"] = resumen[metrica].to_numpy() - referencia[metrica].to_numpy()
+    entre_folds = (resumen.groupby(["parte", "sin_familia"]).mean(numeric_only=True).drop(columns="fold")
+                   .reset_index().assign(fold="media"))
+    return pd.concat([resumen.astype({"fold": str}), entre_folds], ignore_index=True)
+
+
+def guardar_ablacion(resultados: pd.DataFrame, carpeta: Path = RUTA_ARTEFACTOS) -> tuple[Path, Path]:
+    """Escribe artifacts/ablation_results.csv (cada corrida) y artifacts/ablation_summary.csv (resumen)."""
+    carpeta.mkdir(parents=True, exist_ok=True)
+    corridas, resumen = carpeta / "ablation_results.csv", carpeta / "ablation_summary.csv"
+    resultados.to_csv(corridas, index=False)
+    resumen_ablacion(resultados).to_csv(resumen, index=False)
+    return corridas, resumen

@@ -609,3 +609,72 @@ def curvas_capital_prueba(fold: int, agentes: dict[str, dict[int, pd.Series]], b
     ruta.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(ruta, dpi=150)
     return ruta
+
+
+# ----- Análisis de operaciones (sección 3.9) ----------------------------------------------------
+
+COLORES_POSICION = {1: "#0072B2", -1: "#D55E00"}  # largo y corto, los mismos tonos Okabe-Ito
+NOMBRES_POSICION = {1: "largo", -1: "corto"}
+
+
+def grafica_peor_drawdown(periodo: dict, precios: pd.Series, posiciones: pd.Series, bitacora: pd.DataFrame,
+                          curva: pd.Series, ruta: Path) -> Path:
+    """Escribe artifacts/worst_drawdown_test.png: precio y acciones del agente en su peor drawdown (3.9.2).
+
+    periodo es evaluate.periodo_peor_drawdown(); posiciones, evaluate.posiciones_por_barra(). Arriba, el
+    precio de BTC con el tiempo en largo y en corto sombreado y las entradas y salidas marcadas. Abajo,
+    en la misma escala de porcentaje, el drawdown del agente y el de BTC en esas mismas horas.
+    """
+    fin = periodo["recuperacion"] or periodo["valle"]
+    margen = (fin - periodo["pico"]) * 0.05
+    ventana = slice(periodo["pico"] - margen, fin + margen)
+    precio, posicion, capital = precios.loc[ventana], posiciones.loc[ventana], curva.loc[ventana]
+    operaciones = bitacora[(bitacora["entrada"] >= precio.index[0]) & (bitacora["entrada"] <= precio.index[-1])]
+
+    fig = Figure(figsize=(12, 7))
+    ax, ax_caida = fig.subplots(2, 1, sharex=True, gridspec_kw={"height_ratios": [2, 1]})
+    for direccion, color in COLORES_POSICION.items():
+        ax.fill_between(posicion.index, 0, 1, where=posicion == direccion, transform=ax.get_xaxis_transform(),
+                        step="post", color=color, alpha=0.15, linewidth=0)
+    ax.plot(precio.index, precio, color="black", linewidth=1)
+    for direccion, marcador in ((1, "^"), (-1, "v")):
+        entradas = operaciones[operaciones["direccion"] == direccion]
+        ax.plot(entradas["entrada"], entradas["precio_entrada"], linestyle="none", marker=marcador, markersize=6,
+                color=COLORES_POSICION[direccion], markeredgecolor="white", markeredgewidth=0.5)
+    ax.plot(operaciones["salida"], operaciones["precio_salida"], linestyle="none", marker="x", markersize=5, color=GRIS)
+    for fecha, nombre in ((periodo["pico"], "pico del capital"), (periodo["valle"], "valle")):
+        for eje in (ax, ax_caida):
+            eje.axvline(fecha, color=GRIS, linestyle="--", linewidth=0.8)
+        ax.text(fecha, 0.98, f" {nombre}\n {fecha:%Y-%m-%d}", transform=ax.get_xaxis_transform(), va="top", fontsize=8,
+                color=GRIS)
+    ax.set_ylabel("Precio de cierre de BTCUSDT (USDT)")
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda valor, _: f"{valor:,.0f}"))
+    horas = {d: int((posicion.loc[periodo["pico"]:periodo["valle"]] == d).sum()) for d in (1, -1, 0)}
+    ax.legend(handles=[Line2D([], [], color="black", linewidth=1, label="Cierre horario de BTC")]
+              + [Patch(color=c, alpha=0.3, label=f"En {NOMBRES_POSICION[d]} ({horas[d]:,} h de la caída)")
+                 for d, c in COLORES_POSICION.items()]
+              + [Line2D([], [], linestyle="none", marker=m, color=COLORES_POSICION[d], label=f"Entrada en {NOMBRES_POSICION[d]}")
+                 for d, m in ((1, "^"), (-1, "v"))]
+              + [Line2D([], [], linestyle="none", marker="x", color=GRIS, label="Salida")]
+              + [Patch(facecolor="white", edgecolor="#D0D0D0", label=f"Plano: {horas[0]:,} h de la caída")],
+              loc="lower left", bbox_to_anchor=(0, 1.01), ncols=4, fontsize=8, frameon=False)
+
+    caida_agente = capital / capital.loc[:periodo["pico"]].max() - 1
+    caida_btc = precio / precio.loc[:periodo["pico"]].max() - 1
+    ax_caida.fill_between(caida_agente.index, caida_agente, 0, color=COLORES_POSICION[1], alpha=0.2, linewidth=0)
+    ax_caida.plot(caida_agente.index, caida_agente, color=COLORES_POSICION[1], linewidth=1.5,
+                  label=f"Agente (máximo drawdown {periodo['maximo_drawdown']:.1%})")
+    ax_caida.plot(caida_btc.index, caida_btc, color=GRIS, linewidth=1, linestyle="--", label="BTC desde el mismo pico")
+    ax_caida.axhline(0, color="black", linewidth=0.6)
+    ax_caida.yaxis.set_major_formatter(PercentFormatter(1.0, decimals=0))
+    ax_caida.set_ylabel("Caída desde el pico")
+    ax_caida.set_xlabel("Fecha (UTC)")
+    ax_caida.legend(loc="lower left", fontsize=8)
+    recuperacion = (f"se recuperó el {periodo['recuperacion']:%Y-%m-%d}" if periodo["recuperacion"] is not None
+                    else "no se recuperó antes del fin de la prueba")
+    fig.suptitle(f"Fold {periodo['fold']}: peor drawdown en prueba del agente principal, {periodo['dias_de_caida']:.0f} días "
+                 f"de caída; {recuperacion}", x=0.01, ha="left", fontsize=12, fontweight="bold")
+    fig.tight_layout(rect=(0, 0, 1, 0.96))
+    ruta.parent.mkdir(parents=True, exist_ok=True)
+    fig.savefig(ruta, dpi=150)
+    return ruta

@@ -15,6 +15,10 @@ Etapas (se agregan conforme se implementan los módulos de code/):
        metrics_summary.csv.
     4. Análisis de operaciones (sección 3.9) del algoritmo principal con la semilla del proyecto:
        artifacts/worst_trades_test.csv, worst_drawdown_test.png y correlation_btc_test.csv.
+    5. Experimentos: ablación por familias de variables con el algoritmo principal (pregunta 7) y
+       sensibilidad a la regla intrabarra y al retraso de una barra (pregunta 6):
+       artifacts/ablation_results.csv, ablation_summary.csv, sensitivity_results.csv y
+       sensitivity_summary.csv.
 
 Los modelos quedan en models/ (fuera del repositorio) y se reutilizan si ya existen con la misma
 configuración, así volver a correr main.py no repite el entrenamiento. Desde un clon limpio se
@@ -149,6 +153,25 @@ def etapa_operaciones(datos: pd.DataFrame, elegidas: dict[int, dict[str, int]]) 
         print(f"   {ruta.relative_to(RAIZ)}", flush=True)
 
 
+def etapa_experimentos(datos: pd.DataFrame, elegidas: dict[int, dict[str, int]]) -> None:
+    """Ablación por familias y sensibilidades, un fold por proceso como en la búsqueda.
+
+    La ablación reentrena el algoritmo principal sin cada familia (5 familias x 3 semillas por fold);
+    el modelo completo y los modelos de las sensibilidades se reutilizan de la búsqueda.
+    """
+    cierres_sp500 = evaluate.cargar_sp500()
+    folds = list(data.FOLDS)
+    principales = [elegidas[fold][train.ALGORITMO_PRINCIPAL] for fold in folds]
+    procesos = min(len(folds), max(1, (os.cpu_count() or 2) // 2))
+    with ProcessPoolExecutor(max_workers=procesos) as grupo:
+        ablacion = pd.concat(grupo.map(train.ablacion_en_fold, repeat(datos), folds, repeat(cierres_sp500), principales),
+                             ignore_index=True)
+        sensibilidad = pd.concat(grupo.map(train.sensibilidad_en_fold, repeat(datos), folds, repeat(cierres_sp500),
+                                           [elegidas[fold] for fold in folds]), ignore_index=True)
+    for ruta in evaluate.guardar_ablacion(ablacion) + evaluate.guardar_sensibilidad(sensibilidad):
+        print(f"   {ruta.relative_to(RAIZ)}", flush=True)
+
+
 def main() -> None:
     """Ejecuta el pipeline completo."""
     inicio = time.perf_counter()
@@ -161,6 +184,8 @@ def main() -> None:
     etapa_prueba(datos, elegidas)
     print("4. Análisis de operaciones", flush=True)
     etapa_operaciones(datos, elegidas)
+    print("5. Experimentos: ablación por familias y sensibilidades", flush=True)
+    etapa_experimentos(datos, elegidas)
     print(f"Tiempo total: {time.perf_counter() - inicio:.0f} s")
 
 

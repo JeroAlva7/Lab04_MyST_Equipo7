@@ -29,6 +29,7 @@ from stable_baselines3.common.type_aliases import ReplayBufferSamples
 import data
 import evaluate
 from env import EntornoTrading
+from reward import COSTO_POR_LADO
 
 RUTA_MODELOS = Path(__file__).resolve().parents[1] / "models"  # en .gitignore: se regeneran con main.py
 
@@ -347,13 +348,17 @@ def ablacion_en_fold(datos: pd.DataFrame, fold: int, cierres_sp500: pd.Series, c
     return pd.DataFrame(filas)
 
 
-# Sensibilidades (pregunta 6): los modelos elegidos, ya entrenados, se evalúan en prueba cambiando un
-# supuesto del simulador a la vez. No se reentrena: la pregunta es qué pasa si el supuesto con el que se
-# entrenó resulta falso al operar. "base" es la evaluación de etapa_prueba.
+# Sensibilidades (pregunta 6 y sección 3.10): los modelos elegidos, ya entrenados, se evalúan en prueba
+# cambiando un supuesto del simulador a la vez. No se reentrena: la pregunta es qué pasa si el supuesto
+# con el que se entrenó resulta falso al operar. "base" es la evaluación de etapa_prueba.
 ESCENARIOS_SENSIBILIDAD = {
     "base": {},
     "take_profit_primero": {"regla_intrabarra": "take_profit_primero"},  # el supuesto optimista
     "retraso_1_barra": {"retraso_barras": 1},  # el agente decide con los datos de la barra anterior
+    # Costos (3.10, supuestos de ejecución): sin costos separa la señal del costo de operar (pregunta 5);
+    # el doble (0.25 % por lado) supone un deslizamiento de otro 0.125 % al llenar cada orden.
+    "sin_costos": {"costo_por_lado": 0.0},
+    "costo_doble": {"costo_por_lado": 2 * COSTO_POR_LADO},
 }
 
 
@@ -363,11 +368,13 @@ def sensibilidad_en_fold(datos: pd.DataFrame, fold: int, cierres_sp500: pd.Serie
 
     operaciones_ambiguas cuenta las barras en las que cabían el stop y el take-profit a la vez: solo en
     ellas importa la regla intrabarra. Con retraso, la curva del agente empieza una barra después que la
-    de los benchmarks, una diferencia de una hora en un año de prueba.
+    de los benchmarks, una diferencia de una hora en un año de prueba. En los escenarios de costos, los
+    benchmarks pagan el mismo costo por lado que el agente.
     """
     partes, _ = data.preparar_fold(datos, fold)
     prueba = partes["prueba"]
-    curvas = evaluate.benchmarks(prueba.barras, cierres_sp500)
+    curvas = {escenario: evaluate.benchmarks(prueba.barras, cierres_sp500, opciones.get("costo_por_lado", COSTO_POR_LADO))
+              for escenario, opciones in ESCENARIOS_SENSIBILIDAD.items()}  # los benchmarks pagan el mismo costo
     filas = []
     for algoritmo, por_semilla in modelos_elegidos(fold, partes, elegidas, semillas, pasos, carpeta).items():
         for semilla, (modelo, _) in por_semilla.items():
@@ -376,5 +383,5 @@ def sensibilidad_en_fold(datos: pd.DataFrame, fold: int, cierres_sp500: pd.Serie
                 curva, bitacora = evaluate.correr_politica(entorno, politica_del_modelo(modelo))
                 filas.append({"fold": fold, "algoritmo": algoritmo, "semilla": semilla, "escenario": escenario,
                               "operaciones_ambiguas": entorno.operaciones_ambiguas,
-                              **evaluate.metricas(curva, bitacora, curvas)})
+                              **evaluate.metricas(curva, bitacora, curvas[escenario])})
     return pd.DataFrame(filas)

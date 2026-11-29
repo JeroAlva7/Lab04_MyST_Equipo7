@@ -98,9 +98,14 @@ def precios_benchmark(barras: pd.DataFrame, cierres_sp500: pd.Series) -> dict[st
     return {"btc": barras["close"], "sp500": sp500_horario(cierres_sp500, barras.index)}
 
 
-def benchmarks(barras: pd.DataFrame, cierres_sp500: pd.Series) -> dict[str, pd.Series]:
-    """Curvas de capital de comprar y mantener BTCUSDT y el S&P 500 en las mismas barras."""
-    return {nombre: comprar_y_mantener(precios) for nombre, precios in precios_benchmark(barras, cierres_sp500).items()}
+def benchmarks(barras: pd.DataFrame, cierres_sp500: pd.Series, costo: float = COSTO_POR_LADO) -> dict[str, pd.Series]:
+    """Curvas de capital de comprar y mantener BTCUSDT y el S&P 500 en las mismas barras.
+
+    costo solo cambia en las sensibilidades de costos, para comparar al agente y a los benchmarks
+    con el mismo costo por lado.
+    """
+    return {nombre: comprar_y_mantener(precios, costo)
+            for nombre, precios in precios_benchmark(barras, cierres_sp500).items()}
 
 
 def anios(indice: pd.DatetimeIndex) -> float:
@@ -348,7 +353,7 @@ def guardar_ablacion(resultados: pd.DataFrame, carpeta: Path = RUTA_ARTEFACTOS) 
 
 
 def resumen_sensibilidad(resultados: pd.DataFrame) -> pd.DataFrame:
-    """Efecto de cada supuesto (pregunta 6): media entre semillas por fold y algoritmo, y entre folds.
+    """Efecto de cada supuesto (pregunta 6 y sección 3.10): media entre semillas por fold y algoritmo, y entre folds.
 
     cambio_* es la diferencia contra el escenario base con el mismo modelo, así que mide solo el efecto
     del supuesto y no el ruido entre semillas.

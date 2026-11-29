@@ -202,6 +202,8 @@ Se usó Claude (Anthropic) como asistente, conforme a la política de la secció
   fijas y escaladas por volatilidad, y el costo de cerrar y reabrir cada 24 horas.
 - Propuesta del `render()` del entorno, de la animación del agente y de los escenarios de costos de las
   sensibilidades.
+- Redacción y diseño del reporte, el walkthrough y la presentación de `docs/`, con las cifras calculadas de los
+  artefactos, y revisión del repositorio contra los lineamientos y la rúbrica.
 
 Las decisiones de diseño del entorno (acciones, revisión a las 24 horas, barreras y episodio) las tomó el
 equipo con las cifras del análisis exploratorio. El código se ejecutó en las computadoras de los integrantes

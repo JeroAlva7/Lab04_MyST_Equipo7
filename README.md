@@ -50,6 +50,32 @@ El detalle y las alternativas descartadas están en `docs/reporte.pdf` y en el d
 - **Episodio:** ventanas de 30 días con inicio aleatorio al entrenar y el periodo completo al validar y
   probar; termina antes si el capital cae a la mitad.
 
+## Resultados principales
+
+En los cuatro periodos de prueba (2023, 2024, 2025 y enero a abril de 2026), todos con 0.125 % por lado. En DQN
+y PPO cada fold promedia las 3 semillas; entre paréntesis va la desviación estándar entre folds.
+
+| Estrategia | Retorno total medio | Sharpe medio | Máximo drawdown medio |
+|---|---|---|---|
+| DQN (algoritmo principal) | −20.3 % (17.8 %) | −0.77 (0.75) | −38.2 % |
+| PPO | −19.0 % (26.9 %) | −0.25 (0.95) | −43.4 % |
+| Comprar y mantener BTC | +64.2 % (85.8 %) | 0.94 (1.37) | −31.1 % |
+| Indexar al S&P 500 | +16.9 % (9.0 %) | 1.32 (0.44) | −11.7 % |
+| Aleatorio | −43.0 % (14.8 %) | −1.75 (0.55) | −48.9 % |
+| Siempre largo | +21.3 % (49.2 %) | 0.35 (1.11) | −38.3 % |
+| Siempre plano | 0.0 % | — | 0.0 % |
+
+- **No hay ventaja.** Ningún agente supera a los benchmarks después de costos. Sin costos, el retorno medio sería
+  +1.9 % (DQN) y −3.2 % (PPO): con una rotación de 250 y 222 veces el capital al año, el resultado mide sobre todo
+  el costo de operar.
+- **No es un artefacto de supuestos favorables.** Con el doble de costo, el retorno medio baja 11.3 pp (DQN) y
+  14.7 pp (PPO); con una barra de retraso en los datos, el Sharpe medio cambia −0.13 y +0.03, menos que la
+  desviación entre semillas; y en las 2,303 operaciones de prueba ninguna barra tocó las dos barreras, así que la
+  regla intrabarra no cambia nada.
+- El análisis completo y las respuestas a las preguntas están en `docs/reporte.pdf`, el recorrido del código en
+  `docs/walkthrough.pdf` y la presentación en `docs/presentacion.pdf`. Las cifras salen de
+  `artifacts/metrics_summary.csv` y `artifacts/sensitivity_summary.csv`.
+
 ## Estructura del repositorio
 
 ```

@@ -98,3 +98,20 @@ def test_corto_que_abre_mas_alla_del_stop_se_llena_a_la_apertura():
     assert np.isclose(operacion["pnl_neto"], -824.983125)
     assert np.isclose(info["capital"], 9_175.016875)
     assert np.isclose(recompensa, np.log(9_175.016875 / CAPITAL_INICIAL))
+
+
+@pytest.mark.parametrize("costo, tamano, costos", [(0.0, 100.0, 0.0), (2 * COSTO, 99.75, 51.184375)])
+def test_el_costo_por_lado_de_las_sensibilidades(costo, tamano, costos):
+    # El take-profit de la primera prueba, sin costos y con el doble (escenarios de la sección 3.10).
+    # A mano con 0.25 %: compra 10,000 * (1 - 0.0025) / 100 = 99.75 BTC; bruto 99.75 * 5 = 498.75;
+    # costos 0.0025 * 10,000 + 0.0025 * 99.75 * 105 = 51.184375. Sin costos: 100 BTC y bruto 500.
+    e = entorno([(100, 100, 100, 100), (100, 101, 99.5, 100.5), (100.5, 103, 100, 102),
+                 (102, 106, 101.5, 105.5), (105.5, 105.5, 105.5, 105.5), (105.5, 105.5, 105.5, 105.5)],
+                costo_por_lado=costo)
+    _, _, _, _, info = e.step(LARGO)
+    operacion = e.bitacora_df().iloc[0]
+    assert operacion["razon_salida"] == "take_profit" and np.isclose(operacion["precio_salida"], 105)
+    assert np.isclose(operacion["tamano"], tamano)
+    assert np.isclose(operacion["pnl_bruto"], tamano * 5)
+    assert np.isclose(operacion["costos"], costos)
+    assert np.isclose(info["capital"], CAPITAL_INICIAL + tamano * 5 - costos)

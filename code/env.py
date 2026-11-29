@@ -18,7 +18,8 @@ de una barra horaria:
   espacio levanta un error en vez de corregirse en silencio.
 - Información exógena W_{k+1}: las barras OHLC entre la ejecución y la siguiente época. Deciden si
   se toca el stop-loss o el take-profit y cuánto dura el intervalo.
-- Transición S^M: la orden se llena en la apertura de la barra siguiente con 0.125 % por lado. Una
+- Transición S^M: la orden se llena en la apertura de la barra siguiente con 0.125 % por lado
+  (costo_por_lado; las sensibilidades lo cambian a 0 y al doble). Una
   posición se cierra en el primero de: stop-loss, take-profit (barreras a ±MULTIPLO_BARRERAS
   desviaciones esperadas del horizonte, medidas con sigma_ewma) o cumplir el horizonte sin que el
   agente la mantenga. Si el stop y el take-profit caben en la misma barra, decide regla_intrabarra
@@ -73,6 +74,7 @@ class EntornoTrading(gym.Env):
         retraso_barras: barras de retraso de los datos que ve el agente (0 o 1, pregunta 6).
         variables: columnas de mercado que se observan; por defecto todas (ablación por familia).
         contribucion: "por_paso" (la elegida) o "terminal" (la alternativa, para comparar).
+        costo_por_lado: fracción que se paga en cada compra o venta; por defecto el 0.125 % de reward.py.
     """
 
     metadata = {"render_modes": []}
@@ -80,12 +82,14 @@ class EntornoTrading(gym.Env):
     def __init__(self, parte: data.ParteFold, *, inicio_aleatorio: bool = True, horas_episodio: float = HORAS_EPISODIO,
                  horizonte_horas: float = data.HORIZONTE_HORAS, multiplo_barreras: float = MULTIPLO_BARRERAS,
                  regla_intrabarra: str = "stop_primero", retraso_barras: int = 0, variables: list[str] | None = None,
-                 contribucion: str = "por_paso"):
+                 contribucion: str = "por_paso", costo_por_lado: float = reward.COSTO_POR_LADO):
         super().__init__()
         if regla_intrabarra not in REGLAS_INTRABARRA:
             raise ValueError(f"regla_intrabarra debe ser una de {REGLAS_INTRABARRA}")
         if contribucion not in CONTRIBUCIONES:
             raise ValueError(f"contribucion debe ser una de {CONTRIBUCIONES}")
+        if not 0 <= costo_por_lado < 1:
+            raise ValueError("costo_por_lado debe estar entre 0 y 1.")
         if len(parte.barras) < retraso_barras + 2:
             raise ValueError("La parte necesita al menos dos barras después del retraso.")
         self.inicio_aleatorio = inicio_aleatorio
@@ -95,6 +99,7 @@ class EntornoTrading(gym.Env):
         self.regla_intrabarra = regla_intrabarra
         self.retraso = retraso_barras
         self.contribucion = contribucion
+        self.costo_por_lado = costo_por_lado
         self.variables = list(variables) if variables is not None else list(parte.observaciones.columns)
 
         barras = parte.barras
@@ -219,7 +224,7 @@ class EntornoTrading(gym.Env):
         precio = self.apertura[j]
         self.posicion, self.precio_entrada, self.hora_entrada = direccion, precio, self.horas[j]
         self.capital_apertura = self.capital
-        self.cantidad = (self.capital - reward.costo(self.capital)) / precio
+        self.cantidad = (self.capital - reward.costo(self.capital, self.costo_por_lado)) / precio
         self.entrada, self.hora_decision = self.tiempo[j], self.tiempo[self.i]
         self.inicio_tramo = self.horas[j]
         self._colocar_barreras(precio)
@@ -227,7 +232,8 @@ class EntornoTrading(gym.Env):
     def _cerrar(self, precio: float, razon: str, salida: pd.Timestamp) -> None:
         """Cierra la posición a `precio`, registra la operación y deja el capital realizado."""
         bruto = self.posicion * self.cantidad * (precio - self.precio_entrada)
-        costos = reward.costo(self.capital_apertura) + reward.costo(self.cantidad * precio)
+        costos = (reward.costo(self.capital_apertura, self.costo_por_lado)
+                  + reward.costo(self.cantidad * precio, self.costo_por_lado))
         self.bitacora.append({
             "entrada": self.entrada, "salida": salida, "direccion": self.posicion, "razon_salida": razon,
             "precio_entrada": self.precio_entrada, "precio_salida": precio, "tamano": self.cantidad,
@@ -246,7 +252,7 @@ class EntornoTrading(gym.Env):
 
     def _marcar_a_mercado(self, precio: float) -> float:
         """Capital si la posición se valuara a `precio`, sin el costo de salida."""
-        return self.capital_apertura - reward.costo(self.capital_apertura) + self.posicion * self.cantidad * (
+        return self.capital_apertura - reward.costo(self.capital_apertura, self.costo_por_lado) + self.posicion * self.cantidad * (
             precio - self.precio_entrada)
 
     def _revisar_barreras(self, k: int) -> tuple[str, float] | None:

@@ -22,9 +22,12 @@ import numpy as np
 COSTO_POR_LADO = 0.00125  # 0.125 % sobre el monto de cada compra o venta (secciones 3.1 y 3.4)
 
 
-def costo(monto: float) -> float:
-    """Costo de transacción de una compra o una venta por `monto` USDT."""
-    return COSTO_POR_LADO * abs(monto)
+def costo(monto: float, costo_por_lado: float = COSTO_POR_LADO) -> float:
+    """Costo de transacción de una compra o una venta por `monto` USDT.
+
+    costo_por_lado solo cambia en las sensibilidades (sin costos o con el doble, sección 3.10).
+    """
+    return costo_por_lado * abs(monto)
 
 
 def contribucion_por_paso(capital_inicio: float, capital_fin: float) -> float:

@@ -32,6 +32,10 @@ Episodio: en entrenamiento, ventanas de HORAS_EPISODIO con inicio aleatorio; en 
 el periodo completo. terminated solo por ruina (el capital cae a FRACCION_RUINA del inicial);
 truncated al terminar la ventana o los datos. Al terminar los datos o en la ruina se liquida la
 posición abierta, así la bitácora cuadra con el capital.
+
+Con render_mode="rgb_array", render() devuelve una imagen del estado, como los entornos de Gymnasium
+(FrozenLake dibuja al agente sobre el lago): el precio con la posición y las barreras, y el capital
+desde el origen del episodio hasta su destino. plots.animacion_agente arma la animación con esos cuadros.
 """
 import gymnasium as gym
 import numpy as np
@@ -75,14 +79,16 @@ class EntornoTrading(gym.Env):
         variables: columnas de mercado que se observan; por defecto todas (ablación por familia).
         contribucion: "por_paso" (la elegida) o "terminal" (la alternativa, para comparar).
         costo_por_lado: fracción que se paga en cada compra o venta; por defecto el 0.125 % de reward.py.
+        render_mode: None (no dibuja) o "rgb_array" (render() devuelve la imagen del estado).
     """
 
-    metadata = {"render_modes": []}
+    metadata = {"render_modes": ["rgb_array"], "render_fps": 6}
 
     def __init__(self, parte: data.ParteFold, *, inicio_aleatorio: bool = True, horas_episodio: float = HORAS_EPISODIO,
                  horizonte_horas: float = data.HORIZONTE_HORAS, multiplo_barreras: float = MULTIPLO_BARRERAS,
                  regla_intrabarra: str = "stop_primero", retraso_barras: int = 0, variables: list[str] | None = None,
-                 contribucion: str = "por_paso", costo_por_lado: float = reward.COSTO_POR_LADO):
+                 contribucion: str = "por_paso", costo_por_lado: float = reward.COSTO_POR_LADO,
+                 render_mode: str | None = None):
         super().__init__()
         if regla_intrabarra not in REGLAS_INTRABARRA:
             raise ValueError(f"regla_intrabarra debe ser una de {REGLAS_INTRABARRA}")
@@ -90,6 +96,8 @@ class EntornoTrading(gym.Env):
             raise ValueError(f"contribucion debe ser una de {CONTRIBUCIONES}")
         if not 0 <= costo_por_lado < 1:
             raise ValueError("costo_por_lado debe estar entre 0 y 1.")
+        if render_mode is not None and render_mode not in self.metadata["render_modes"]:
+            raise ValueError(f"render_mode debe ser None o uno de {self.metadata['render_modes']}")
         if len(parte.barras) < retraso_barras + 2:
             raise ValueError("La parte necesita al menos dos barras después del retraso.")
         self.inicio_aleatorio = inicio_aleatorio
@@ -100,6 +108,9 @@ class EntornoTrading(gym.Env):
         self.retraso = retraso_barras
         self.contribucion = contribucion
         self.costo_por_lado = costo_por_lado
+        self.render_mode = render_mode
+        self.titulo_render = ""  # título de los cuadros de render(); lo pone quien anima
+        self.referencias_render: dict[str, pd.Series] | None = None  # benchmarks (capital, inicio = 1) para render()
         self.variables = list(variables) if variables is not None else list(parte.observaciones.columns)
 
         barras = parte.barras
@@ -128,11 +139,13 @@ class EntornoTrading(gym.Env):
             self.fin = min(int(np.searchsorted(self.horas, self.horas[self.i] + self.horas_episodio)), ultimo)
         else:
             self.i, self.fin = self.retraso, ultimo
+        self.inicio_episodio = self.i
         self._quedar_en_plano()
         self.capital = self.pico = CAPITAL_INICIAL
         self.bitacora: list[dict] = []
         self._curva = {self.i: self.capital}
         self.operaciones_ambiguas = 0
+        self.decisiones, self._ultima_decision = 0, None  # solo para render()
         return self._observacion(), {"capital": self.capital}
 
     def step(self, accion):
@@ -141,7 +154,7 @@ class EntornoTrading(gym.Env):
         if self.i >= len(self.horas) - 1:
             raise RuntimeError("El episodio ya terminó: llame a reset().")
         objetivo = POSICION_DE_ACCION[int(accion)]
-        inicio, capital_inicio, cerradas_antes = self.i, self.capital, len(self.bitacora)
+        inicio, capital_inicio, cerradas_antes, posicion_antes = self.i, self.capital, len(self.bitacora), self.posicion
 
         # 1. Ejecutar la decisión en la apertura de la barra siguiente.
         j = self.i + 1
@@ -176,6 +189,8 @@ class EntornoTrading(gym.Env):
             recompensa = reward.contribucion_terminal(self.bitacora[cerradas_antes:])
         info = {"duracion": float(self.horas[self.i] - self.horas[inicio]), "capital": self.capital,
                 "posicion": self.posicion, "evento": evento}
+        self.decisiones += 1
+        self._ultima_decision = {"antes": posicion_antes, "objetivo": objetivo, "evento": evento}
         return self._observacion(), recompensa, bool(terminado), bool(truncado), info
 
     # ----- Resultados del episodio ----------------------------------------------------------------
@@ -198,6 +213,57 @@ class EntornoTrading(gym.Env):
         indices = sorted(self._curva)
         curva = pd.Series([self._curva[k] for k in indices], index=self.tiempo[indices], name="capital")
         return curva.reindex(self.tiempo[indices[0]:max(indices[-1], self.fin) + 1]).ffill()
+
+    # ----- Visualización (render de Gymnasium) ----------------------------------------------------
+
+    def render(self):
+        """Imagen RGB (alto x ancho x 3, uint8) del estado actual si render_mode="rgb_array"; si no, None.
+
+        No cambia el estado ni la dinámica. El dibujo está en plots.cuadro_entorno, que se importa
+        aquí para que entrenar no cargue matplotlib.
+        """
+        if self.render_mode is None:
+            gym.logger.warn("render() sin render_mode: cree el entorno con render_mode='rgb_array'.")
+            return None
+        import plots
+        return plots.cuadro_entorno(self.estado_visual())
+
+    def estado_visual(self) -> dict:
+        """Lo que dibuja render(): el episodio desde su origen hasta la barra actual.
+
+        posiciones y capital cubren hasta la barra actual; tiempo, cierre y las referencias (los
+        benchmarks, en USDT) cubren todo el episodio para fijar los ejes, pero solo se dibuja lo ocurrido.
+        """
+        inicio, ahora = self.inicio_episodio, self.i
+        tiempo, vistos = self.tiempo[inicio:self.fin + 1], self.tiempo[inicio:ahora + 1]
+        posiciones = np.zeros(len(vistos), dtype=int)
+        for operacion in self.bitacora:
+            posiciones[(vistos >= operacion["entrada"]) & (vistos < operacion["salida"])] = operacion["direccion"]
+        abierta, costos = None, sum(operacion["costos"] for operacion in self.bitacora)
+        if self.posicion:
+            costos += reward.costo(self.capital_apertura, self.costo_por_lado)  # la entrada ya se pagó
+            posiciones[vistos >= self.entrada] = self.posicion
+            desde = self.tiempo[0] + pd.Timedelta(hours=self.inicio_tramo)  # última vez que se colocaron las barreras
+            abierta = {"direccion": self.posicion, "entrada": self.entrada, "precio_entrada": self.precio_entrada,
+                       "stop": self.stop, "take_profit": self.take_profit, "desde": desde,
+                       "hasta": desde + pd.Timedelta(hours=self.horizonte)}
+        if self.referencias_render:
+            referencias = {nombre: curva.reindex(tiempo).ffill().to_numpy() * CAPITAL_INICIAL
+                           for nombre, curva in self.referencias_render.items()}
+        else:  # comprar y mantener BTC desde la primera barra, como evaluate.comprar_y_mantener
+            precios = self.cierre[inicio:self.fin + 1]
+            btc = CAPITAL_INICIAL * (1 - self.costo_por_lado) * precios / precios[0]
+            btc[0] = CAPITAL_INICIAL
+            referencias = {"btc": btc}
+        return {
+            "titulo": self.titulo_render, "tiempo": tiempo, "cierre": self.cierre[inicio:self.fin + 1],
+            "ahora": ahora - inicio, "posiciones": posiciones,
+            "capital": pd.Series(self._curva).reindex(range(inicio, ahora + 1)).ffill().to_numpy(),
+            "referencias": referencias, "operaciones": list(self.bitacora), "abierta": abierta, "costos_pagados": costos,
+            "final": ("ruina" if self.capital <= FRACCION_RUINA * CAPITAL_INICIAL
+                      else "destino" if self.i >= min(self.fin, len(self.horas) - 1) else None),
+            "decisiones": self.decisiones, "ultima_decision": self._ultima_decision, "capital_inicial": CAPITAL_INICIAL,
+        }
 
     # ----- Estado y transición --------------------------------------------------------------------
 

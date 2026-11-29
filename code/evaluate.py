@@ -392,10 +392,18 @@ def peores_operaciones(bitacoras: dict[int, pd.DataFrame], observaciones: dict[i
 
     La pérdida se mide como fracción del capital al abrir, porque cada fold empieza con su propio
     capital. El estado es el de la hora de la decisión, la última barra cerrada antes de la entrada:
-    valor_* son las variables sin normalizar (para interpretarlas) y z_* lo que vio el agente.
-    Al decidir una entrada el agente siempre está plano, así que la parte física del estado es cero.
+    valor_* son las variables de mercado y de creencia sin normalizar (para interpretarlas) y z_* lo
+    que vio el agente. De la parte física, posicion_previa dice desde dónde entró: 0 si estaba plano,
+    o la dirección contraria si invirtió la posición en la revisión del horizonte (la operación
+    anterior salió por "horizonte" en la misma barra en que esta entró).
     """
-    todas = pd.concat([b.assign(fold=f) for f, b in bitacoras.items()], ignore_index=True)
+    def posicion_previa(bitacora: pd.DataFrame) -> pd.Series:
+        anterior = bitacora.shift(1)
+        invierte = (anterior["salida"] == bitacora["entrada"]) & (anterior["razon_salida"] == "horizonte")
+        return anterior["direccion"].where(invierte, 0).astype(int)
+
+    todas = pd.concat([b.assign(fold=f, posicion_previa=posicion_previa(b)) for f, b in bitacoras.items()],
+                      ignore_index=True)
     capital_apertura = todas["tamano"] * todas["precio_entrada"] / (1 - COSTO_POR_LADO)
     todas = todas.assign(rendimiento_neto=todas["pnl_neto"] / capital_apertura,
                          duracion_h=(todas["salida"] - todas["entrada"]) / pd.Timedelta(hours=1))

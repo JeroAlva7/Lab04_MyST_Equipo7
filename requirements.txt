@@ -8,5 +8,6 @@ scipy==1.18.1
 statsmodels==0.15.0
 scikit-learn==1.9.1
 matplotlib==3.11.2
+pillow==13.0.0
 yfinance==1.8.0
 pytest==9.2.0

@@ -3,7 +3,7 @@
 Uso:
     python main.py
 
-Etapas (se agregan conforme se implementan los módulos de code/):
+Etapas:
     1. Datos: carga y limpieza, variables causales, folds y normalización (code/data.py), y
        análisis exploratorio: artifacts/btcusdt_eda.pdf y artifacts/feature_analysis_fold_k.csv.
     2. Entrenamiento y búsqueda de hiperparámetros en validación, por fold y semilla, con DQN y
@@ -16,9 +16,12 @@ Etapas (se agregan conforme se implementan los módulos de code/):
     4. Análisis de operaciones (sección 3.9) del algoritmo principal con la semilla del proyecto:
        artifacts/worst_trades_test.csv, worst_drawdown_test.png y correlation_btc_test.csv.
     5. Experimentos: ablación por familias de variables con el algoritmo principal (pregunta 7) y
-       sensibilidad a la regla intrabarra y al retraso de una barra (pregunta 6):
-       artifacts/ablation_results.csv, ablation_summary.csv, sensitivity_results.csv y
-       sensitivity_summary.csv.
+       sensibilidad a la regla intrabarra, al retraso de una barra (pregunta 6) y a los costos (sin
+       costos y con el doble, sección 3.10): artifacts/ablation_results.csv, ablation_summary.csv,
+       sensitivity_results.csv y sensitivity_summary.csv.
+    6. Animación del agente principal recorriendo cada periodo de prueba, del origen al destino, con
+       los cuadros de env.render(): artifacts/agent_animation_test_fold_k.html (interactiva) y
+       agent_animation_test_fold_4.gif.
 
 Los modelos quedan en models/ (fuera del repositorio) y se reutilizan si ya existen con la misma
 configuración, así volver a correr main.py no repite el entrenamiento. Desde un clon limpio se
@@ -172,6 +175,37 @@ def etapa_experimentos(datos: pd.DataFrame, elegidas: dict[int, dict[str, int]])
         print(f"   {ruta.relative_to(RAIZ)}", flush=True)
 
 
+def etapa_animacion(datos: pd.DataFrame, elegidas: dict[int, dict[str, int]]) -> None:
+    """Animación del agente principal en prueba: un HTML interactivo por fold y un GIF del último fold.
+
+    Es el agente de artifacts/trade_log_fold_k.csv (el algoritmo principal con la configuración elegida
+    y la semilla del proyecto) con su política determinista. Cada cuadro es env.render(): la animación
+    lo sigue desde el origen (10,000 USDT al inicio de la prueba) hasta el destino (el final del
+    periodo), contra comprar y mantener BTC e indexar al S&P 500.
+    """
+    cierres_sp500 = evaluate.cargar_sp500()
+    algoritmo, ultimo, carpeta = train.ALGORITMO_PRINCIPAL, max(data.FOLDS), evaluate.RUTA_ARTEFACTOS
+    for fold in data.FOLDS:
+        partes, _ = data.preparar_fold(datos, fold)
+        prueba, config = partes["prueba"], elegidas[fold][algoritmo]
+        modelos = train.modelos_elegidos(fold, partes, {algoritmo: config}, semillas=(data.SEMILLA,))
+        modelo, _ = modelos[algoritmo][data.SEMILLA]
+        entorno = EntornoTrading(prueba, inicio_aleatorio=False, render_mode="rgb_array")
+        entorno.referencias_render = evaluate.benchmarks(prueba.barras, cierres_sp500)
+        inicio, fin = prueba.barras.index[[0, -1]]
+        hiperparametros = train.REJILLA[algoritmo][config]
+        titulo = f"{algoritmo}, semilla {data.SEMILLA} · fold {fold} · prueba del {inicio:%Y-%m-%d} al {fin:%Y-%m-%d}"
+        subtitulo = (f"El agente principal con la configuración elegida en validación (lr = "
+                     f"{hiperparametros['learning_rate']:g}, gamma = {hiperparametros['gamma']} por hora), el mismo de "
+                     f"trade_log_fold_{fold}.csv. Parte con 10,000 USDT, paga 0.125 % por lado y se compara con "
+                     "comprar y mantener BTC y con indexar al S&P 500.")
+        rutas = plots.animacion_agente(entorno, train.politica_del_modelo(modelo), titulo, subtitulo,
+                                       carpeta / f"agent_animation_test_fold_{fold}.html",
+                                       carpeta / f"agent_animation_test_fold_{fold}.gif" if fold == ultimo else None)
+        for ruta in rutas:
+            print(f"   {ruta.relative_to(RAIZ)}", flush=True)
+
+
 def main() -> None:
     """Ejecuta el pipeline completo."""
     inicio = time.perf_counter()
@@ -186,6 +220,8 @@ def main() -> None:
     etapa_operaciones(datos, elegidas)
     print("5. Experimentos: ablación por familias y sensibilidades", flush=True)
     etapa_experimentos(datos, elegidas)
+    print("6. Animación del agente en prueba", flush=True)
+    etapa_animacion(datos, elegidas)
     print(f"Tiempo total: {time.perf_counter() - inicio:.0f} s")
 
 

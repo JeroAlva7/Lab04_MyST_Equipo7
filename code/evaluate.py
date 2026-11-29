@@ -381,11 +381,6 @@ def guardar_sensibilidad(resultados: pd.DataFrame, carpeta: Path = RUTA_ARTEFACT
 
 # Análisis de operaciones (sección 3.9) del algoritmo principal con la semilla del proyecto, el mismo
 # agente de artifacts/trade_log_fold_k.csv.
-def leer_bitacora(fold: int, carpeta: Path = RUTA_ARTEFACTOS) -> pd.DataFrame:
-    """Lee artifacts/trade_log_fold_k.csv con las fechas como fechas."""
-    return pd.read_csv(carpeta / f"trade_log_fold_{fold}.csv", parse_dates=["entrada", "salida"])
-
-
 def peores_operaciones(bitacoras: dict[int, pd.DataFrame], observaciones: dict[int, pd.DataFrame],
                        variables: pd.DataFrame, n: int = 3) -> pd.DataFrame:
     """Las n operaciones con mayor pérdida en prueba de todos los folds y el estado al entrar (3.9.1).

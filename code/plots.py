@@ -10,12 +10,16 @@ Responsabilidades (secciones 3.8 y 3.9 de los lineamientos):
 Las cifras se calculan en data.py y evaluate.py; aquí solo se grafican. Las figuras se crean con
 matplotlib.figure.Figure y no con pyplot, así que no abren ventanas ni dependen del backend.
 """
+import base64
+import io
+import json
 import textwrap
 from pathlib import Path
 
 import matplotlib.dates as mdates
 import numpy as np
 import pandas as pd
+from matplotlib.backends.backend_agg import FigureCanvasAgg
 from matplotlib.backends.backend_pdf import PdfPages
 from matplotlib.colors import Normalize
 from matplotlib.figure import Figure
@@ -678,3 +682,397 @@ def grafica_peor_drawdown(periodo: dict, precios: pd.Series, posiciones: pd.Seri
     ruta.parent.mkdir(parents=True, exist_ok=True)
     fig.savefig(ruta, dpi=150)
     return ruta
+
+
+# ----- Animación del agente en prueba (sección 3.8) ---------------------------------------------
+# Como el agente que cruza el lago en FrozenLake: cada cuadro es EntornoTrading.render() y la
+# animación sigue al agente desde el origen del episodio (10,000 USDT al inicio de la prueba) hasta su
+# destino (el final del periodo).
+
+DIAS_VISTA = 10  # días de precio que muestra el panel superior
+TAMANO_CUADRO = (10, 5.6)  # pulgadas; a 100 dpi, 1000 x 560 píxeles
+COLOR_TAKE_PROFIT = "#009E73"
+COLOR_STOP = "#1F1F1F"
+NOMBRES_RAZON = {"take_profit": "take-profit", "stop": "stop-loss", "horizonte": "revisión de 24\u00a0h",
+                 "cierre": "liquidación al terminar"}
+NOMBRES_EVENTO = {"plano": "pasó una hora sin posición", "stop": "la posición salió por stop-loss",
+                  "take_profit": "la posición salió por take-profit",
+                  "horizonte": "la posición llegó a la revisión de 24\u00a0h",
+                  "cierre": "se liquidó la posición al terminar el episodio"}
+
+
+def _describir_decision(ultima: dict | None) -> tuple[str, str]:
+    """Texto de la última decisión del agente y de lo que ocurrió hasta la siguiente."""
+    if ultima is None:
+        return "ninguna todavía", "el episodio empieza en plano"
+    antes, objetivo = ultima["antes"], ultima["objetivo"]
+    if objetivo == antes:
+        accion = "quedarse plano" if objetivo == 0 else f"mantener {NOMBRES_POSICION[objetivo]}"
+    elif antes == 0:
+        accion = f"abrir {NOMBRES_POSICION[objetivo]}"
+    elif objetivo == 0:
+        accion = f"cerrar el {NOMBRES_POSICION[antes]}"
+    else:
+        accion = f"invertir a {NOMBRES_POSICION[objetivo]}"
+    return accion, NOMBRES_EVENTO[ultima["evento"]]
+
+
+def _panel_precio(ax, estado: dict, posicion_actual: int) -> None:
+    """Últimos DIAS_VISTA días de precio con la posición, las operaciones y la posición abierta."""
+    tiempo, ahora = estado["tiempo"], estado["ahora"]
+    vistos, precios = tiempo[:ahora + 1], estado["cierre"][:ahora + 1]
+    desde = max(tiempo[0], vistos[-1] - pd.Timedelta(days=DIAS_VISTA))
+    hasta = desde + pd.Timedelta(days=DIAS_VISTA * 1.2)  # deja dos días por delante para ver las barreras
+    en_vista = vistos >= desde
+    x, y, posiciones = vistos[en_vista], precios[en_vista], estado["posiciones"][en_vista]
+    for direccion, color in COLORES_POSICION.items():
+        ax.fill_between(x, 0, 1, where=posiciones == direccion, transform=ax.get_xaxis_transform(), step="post",
+                        color=color, alpha=0.15, linewidth=0)
+    ax.plot(x, y, color="black", linewidth=1.1)
+    niveles = [y.min(), y.max()]
+
+    operaciones = [op for op in estado["operaciones"] if op["salida"] >= desde]
+    abierta = estado["abierta"]
+    entradas = [(op["entrada"], op["precio_entrada"], op["direccion"]) for op in operaciones if op["entrada"] >= desde]
+    if abierta and abierta["entrada"] >= desde:
+        entradas.append((abierta["entrada"], abierta["precio_entrada"], abierta["direccion"]))
+    for direccion, marcador in ((1, "^"), (-1, "v")):
+        puntos = [(t, p) for t, p, d in entradas if d == direccion]
+        if puntos:
+            ax.plot(*zip(*puntos), linestyle="none", marker=marcador, markersize=8, color=COLORES_POSICION[direccion],
+                    markeredgecolor="white", markeredgewidth=0.8, zorder=4)
+    if operaciones:
+        ax.plot([op["salida"] for op in operaciones], [op["precio_salida"] for op in operaciones], linestyle="none",
+                marker="X", markersize=7, color=GRIS, markeredgecolor="white", markeredgewidth=0.6, zorder=4)
+
+    if abierta:
+        fin_tramo = min(abierta["hasta"], hasta)
+        for nivel, color, estilo, nombre in ((abierta["take_profit"], COLOR_TAKE_PROFIT, "--", "take-profit"),
+                                             (abierta["stop"], COLOR_STOP, "--", "stop-loss"),
+                                             (abierta["precio_entrada"], COLORES_POSICION[abierta["direccion"]], ":", "entrada")):
+            ax.plot([max(abierta["desde"], desde), fin_tramo], [nivel, nivel], color=color, linestyle=estilo, linewidth=1.3)
+            ax.text(fin_tramo, nivel, f" {nombre}", va="center", fontsize=7.5, color=color if nombre != "entrada" else "black")
+            niveles.append(nivel)
+        ax.axvline(abierta["hasta"], color=GRIS, linestyle=":", linewidth=0.8)
+        ax.text(abierta["hasta"], 0.98, " revisión", transform=ax.get_xaxis_transform(), va="top", fontsize=7.5, color=GRIS)
+
+    color_agente = COLORES_POSICION.get(posicion_actual, "white")
+    ax.plot(vistos[-1], precios[-1], marker="o", markersize=12, color=color_agente, markeredgecolor="black",
+            markeredgewidth=1.6, zorder=7)
+    bajo, alto = min(niveles), max(niveles)
+    margen = (alto - bajo) * 0.08 or alto * 0.01
+    ax.set_ylim(bajo - margen, alto + margen)
+    ax.set_xlim(desde - pd.Timedelta(hours=8), hasta)  # margen para que el agente no quede cortado al inicio
+    ax.xaxis.set_major_locator(mdates.DayLocator(interval=2))
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%d/%m"))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda valor, _: f"{valor:,.0f}"))
+    ax.set_ylabel("Cierre de BTCUSDT (USDT)", fontsize=8)
+    ax.tick_params(labelsize=7.5)
+    ax.set_title(f"Precio de los últimos {DIAS_VISTA} días y lo que hizo el agente", loc="left", fontsize=9.5)
+    ax.legend(handles=[Line2D([], [], marker="o", linestyle="none", markersize=9, markerfacecolor="white",
+                              markeredgecolor="black", markeredgewidth=1.4, label="Agente (color = posición)"),
+                       Patch(color=COLORES_POSICION[1], alpha=0.3, label="En largo"),
+                       Patch(color=COLORES_POSICION[-1], alpha=0.3, label="En corto"),
+                       Line2D([], [], marker="^", linestyle="none", color=COLORES_POSICION[1], label="Entrada larga"),
+                       Line2D([], [], marker="v", linestyle="none", color=COLORES_POSICION[-1], label="Entrada corta"),
+                       Line2D([], [], marker="X", linestyle="none", color=GRIS, label="Salida")],
+              loc="lower left", bbox_to_anchor=(0, 1.08), ncols=6, fontsize=7, frameon=False, handletextpad=0.3,
+              columnspacing=0.9)
+
+
+def _panel_viaje(ax, estado: dict, posicion_actual: int) -> None:
+    """El episodio completo: capital del agente y de los benchmarks del origen al destino."""
+    tiempo, ahora, inicial = estado["tiempo"], estado["ahora"], estado["capital_inicial"]
+    vistos, capital = tiempo[:ahora + 1], estado["capital"]
+    ax.axvspan(vistos[-1], tiempo[-1], color="#F2F2F2", linewidth=0)
+    ax.axhline(inicial, color=GRIS, linestyle=":", linewidth=1)
+    valores = [capital.min(), capital.max(), inicial]
+    for nombre, curva in estado["referencias"].items():
+        ax.plot(vistos, curva[:ahora + 1], color=COLORES_ESTRATEGIA.get(nombre, GRIS), linewidth=1.2,
+                linestyle="--" if nombre == "btc" else (0, (1, 1.5)), label=NOMBRES_BENCHMARK.get(nombre, nombre))
+        valores += [np.nanmin(curva), np.nanmax(curva)]
+    ax.plot(vistos, capital, color="black", linewidth=1.8, label="Agente")
+    ax.plot(vistos[-1], capital[-1], marker="o", markersize=9, color=COLORES_POSICION.get(posicion_actual, "white"),
+            markeredgecolor="black", markeredgewidth=1.4, zorder=5)
+    bajo, alto = min(valores), max(valores)
+    margen = (alto - bajo) * 0.12
+    ax.set_ylim(bajo - margen, alto + margen)
+    duracion = tiempo[-1] - tiempo[0]
+    ax.set_xlim(tiempo[0] - duracion * 0.01, tiempo[-1] + duracion * 0.09)
+    ax.plot(tiempo[0], inicial, marker="s", markersize=6, color="black", zorder=5)
+    ax.axvline(tiempo[-1], color=GRIS, linewidth=1)
+    ax.text(tiempo[-1], 0.97, " Destino", transform=ax.get_xaxis_transform(), va="top", fontsize=7.5, color="black")
+    ax.xaxis.set_major_locator(mdates.MonthLocator(interval=2 if duracion > pd.Timedelta(days=200) else 1))
+    ax.xaxis.set_major_formatter(mdates.DateFormatter("%m/%Y"))
+    ax.yaxis.set_major_formatter(FuncFormatter(lambda valor, _: f"{valor:,.0f}"))
+    ax.set_ylabel("Capital (USDT)", fontsize=8)
+    ax.tick_params(labelsize=7.5)
+    ax.set_title(f"El viaje: del origen ({tiempo[0]:%Y-%m-%d}, {inicial:,.0f} USDT) al destino ({tiempo[-1]:%Y-%m-%d}); "
+                 "en gris, lo que falta", loc="left", fontsize=9.5)
+    ax.legend(handles=ax.get_legend_handles_labels()[0]
+              + [Line2D([], [], color=GRIS, linestyle=":", label=f"Siempre plano ({inicial:,.0f} USDT)")],
+              loc="upper left", fontsize=7, ncols=4, frameon=True, framealpha=0.9, edgecolor="#D0D0D0")
+
+
+def _panel_marcador(ax, estado: dict, posicion_actual: int) -> None:
+    """El marcador del agente: fecha, posición, última decisión y resultados hasta ese momento."""
+    ax.axis("off")
+    tiempo, ahora, capital, inicial = estado["tiempo"], estado["ahora"], estado["capital"], estado["capital_inicial"]
+    avance = (tiempo[ahora] - tiempo[0]) / (tiempo[-1] - tiempo[0])
+    accion, evento = _describir_decision(estado["ultima_decision"])
+    operaciones = estado["operaciones"]
+    ganadoras = sum(op["pnl_neto"] > 0 for op in operaciones)
+    llegada = {"destino": "Llegó al destino: terminó el periodo.",
+               "ruina": "Terminó por ruina: el capital cayó a la mitad."}.get(estado["final"])
+    lineas = [("fecha", f"{tiempo[ahora] + pd.Timedelta(hours=1):%Y-%m-%d %H:%M} UTC"),
+              ("nota", f"{avance:.0%} del periodo, {estado['decisiones']:,} decisiones")]
+    lineas += [("texto", llegada)] if llegada else []
+    lineas += [("espacio", None), ("seccion", "Posición"), ("posicion", NOMBRES_POSICION.get(posicion_actual, "plano")),
+               ("texto", f"Decidió: {accion}."), ("texto", f"Después: {evento}."), ("espacio", None),
+               ("seccion", "Resultado hasta ahora"), ("par", ("Capital", f"{capital[-1]:,.0f} USDT")),
+               ("par", ("Agente", f"{capital[-1] / inicial - 1:+.1%}"))]
+    lineas += [("par", (ETIQUETAS_CORTAS.get(nombre, nombre), f"{curva[ahora] / inicial - 1:+.1%}"))
+               for nombre, curva in estado["referencias"].items()]
+    lineas += [("par", ("Caída desde máximo", f"{capital[-1] / capital.max() - 1:.1%}")),
+               ("par", ("Costos pagados", f"{estado['costos_pagados']:,.0f} USDT")),
+               ("texto", f"{len(operaciones)} operaciones cerradas, {ganadoras} con ganancia.")]
+    if operaciones:
+        ultima = operaciones[-1]
+        lineas.append(("texto", f"Última salida: {NOMBRES_RAZON[ultima['razon_salida']]}, "
+                                f"{ultima['pnl_neto'] / ultima['capital_apertura']:+.1%} neto."))
+    y = 1.0
+    for tipo, contenido in lineas:
+        if tipo == "espacio":
+            y -= 0.03
+        elif tipo == "fecha":
+            ax.text(0, y, contenido, transform=ax.transAxes, va="top", fontsize=9.5, fontweight="bold")
+            y -= 0.045
+        elif tipo == "nota":
+            ax.text(0, y, contenido, transform=ax.transAxes, va="top", fontsize=8, color=GRIS)
+            y -= 0.035
+        elif tipo == "seccion":
+            ax.text(0, y, contenido.upper(), transform=ax.transAxes, va="top", fontsize=7.5, color=GRIS, fontweight="bold")
+            y -= 0.038
+        elif tipo == "posicion":
+            ax.plot([0.04], [y - 0.022], transform=ax.transAxes, marker="o", markersize=10, clip_on=False,
+                    color=COLORES_POSICION.get(posicion_actual, "white"), markeredgecolor="black", markeredgewidth=1.4)
+            ax.text(0.11, y, contenido, transform=ax.transAxes, va="top", fontsize=11, fontweight="bold")
+            y -= 0.055
+        elif tipo == "texto":
+            partes = textwrap.wrap(contenido, 31)
+            ax.text(0, y, "\n".join(partes), transform=ax.transAxes, va="top", fontsize=8, linespacing=1.25)
+            y -= 0.032 * len(partes) + 0.008
+        else:
+            etiqueta, valor = contenido
+            ax.text(0, y, etiqueta, transform=ax.transAxes, va="top", fontsize=8, color=GRIS)
+            ax.text(1, y, valor, transform=ax.transAxes, va="top", ha="right", fontsize=8.5,
+                    fontweight="bold" if etiqueta in ("Capital", "Agente") else "normal")
+            y -= 0.034
+
+
+def cuadro_entorno(estado: dict) -> np.ndarray:
+    """Un cuadro de la animación, lo que devuelve EntornoTrading.render(); estado es env.estado_visual().
+
+    Arriba, los últimos días de precio con la posición sombreada, las entradas, las salidas y, si hay
+    posición, su precio de entrada, su stop y su take-profit hasta la próxima revisión; el círculo es el
+    agente. Abajo, el viaje del episodio: el capital del agente y los benchmarks del origen al destino.
+    A la derecha, el marcador. Devuelve una imagen RGB de 1000 x 560 píxeles.
+    """
+    posicion_actual = estado["abierta"]["direccion"] if estado["abierta"] else 0
+    fig = Figure(figsize=TAMANO_CUADRO, dpi=100)
+    rejilla = fig.add_gridspec(2, 2, width_ratios=[3.4, 1], height_ratios=[1.7, 1], left=0.075, right=0.985,
+                               top=0.85, bottom=0.07, hspace=0.38, wspace=0.06)
+    _panel_precio(fig.add_subplot(rejilla[0, 0]), estado, posicion_actual)
+    _panel_viaje(fig.add_subplot(rejilla[1, 0]), estado, posicion_actual)
+    _panel_marcador(fig.add_subplot(rejilla[:, 1]), estado, posicion_actual)
+    fig.suptitle(estado["titulo"] or "Agente en el entorno de trading", x=0.01, y=0.985, ha="left", fontsize=11,
+                 fontweight="bold")
+    lienzo = FigureCanvasAgg(fig)
+    lienzo.draw()
+    return np.asarray(lienzo.buffer_rgba())[..., :3].copy()
+
+
+def _paleta(imagenes: list[np.ndarray], colores: int = 64):
+    """Una sola paleta para toda la animación, con muestras de los colores que significan algo.
+
+    Reducir cada cuadro a su propia paleta puede volver gris un color que ocupa pocos píxeles (por
+    ejemplo, el azul del largo en la leyenda del primer cuadro). Por eso la paleta se calcula una vez
+    con el primer, el de en medio y el último cuadro más bloques de cada color de la animación.
+    """
+    from PIL import Image
+    ancho = imagenes[0].shape[1]
+    claves = (["#000000", "#FFFFFF", GRIS, "#D0D0D0", "#F2F2F2", "#9E9E9E", COLOR_TAKE_PROFIT, COLOR_STOP]
+              + list(COLORES_POSICION.values()) + list(COLORES_ESTRATEGIA.values()))
+    bloques = []
+    for color in claves:
+        rgb = np.array([int(color[k:k + 2], 16) for k in (1, 3, 5)], dtype=float)
+        for opacidad in (1.0, 0.15, 0.3):  # el color sólido y sus sombreados sobre blanco
+            bloques.append(np.broadcast_to(opacidad * rgb + (1 - opacidad) * 255, (24, ancho // 8, 3)))
+    filas = [np.concatenate(bloques[k:k + 8], axis=1) for k in range(0, len(bloques) - 7, 8)]
+    muestrario = np.concatenate(filas, axis=0)[:, :ancho].astype(np.uint8)
+    muestrario = np.pad(muestrario, ((0, 0), (0, ancho - muestrario.shape[1]), (0, 0)), constant_values=255)
+    composicion = np.concatenate([imagenes[0], imagenes[len(imagenes) // 2], imagenes[-1], muestrario], axis=0)
+    return Image.fromarray(composicion).quantize(colors=colores, method=Image.Quantize.MEDIANCUT, dither=Image.Dither.NONE)
+
+
+def _codificar(imagen: np.ndarray, paleta) -> str:
+    """Cuadro como data URI con la paleta de la animación: WebP sin pérdida si Pillow lo soporta, si no PNG."""
+    from PIL import Image, features
+    reducida = Image.fromarray(imagen).quantize(palette=paleta, dither=Image.Dither.NONE)
+    salida = io.BytesIO()
+    if features.check("webp"):
+        reducida.convert("RGB").save(salida, format="WEBP", lossless=True, method=6)
+        formato = "webp"
+    else:
+        reducida.save(salida, format="PNG", optimize=True)
+        formato = "png"
+    return f"data:image/{formato};base64," + base64.b64encode(salida.getvalue()).decode("ascii")
+
+
+PLANTILLA_REPRODUCTOR = """<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>__TITULO__</title>
+<style>
+  body { margin: 0; font-family: system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; background: #f5f5f3; color: #1f1f1f; }
+  main { max-width: 1040px; margin: 0 auto; padding: 20px 16px 28px; }
+  h1 { font-size: 1.15rem; margin: 0 0 4px; }
+  p { margin: 0 0 12px; color: #4a4a4a; font-size: .92rem; line-height: 1.45; }
+  figure { margin: 0; background: #fff; border: 1px solid #dadada; border-radius: 8px; padding: 6px; }
+  figure img { display: block; width: 100%; height: auto; }
+  .controles { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; margin-top: 12px; }
+  button, select { font: inherit; font-size: .95rem; height: 38px; border-radius: 6px; border: 1px solid #b8b8b8; background: #fff; cursor: pointer; }
+  button { min-width: 44px; }
+  button:hover, select:hover { background: #f0f0f0; }
+  button.principal { min-width: 120px; background: #1f1f1f; color: #fff; border-color: #1f1f1f; }
+  button:focus-visible, select:focus-visible, input:focus-visible { outline: 2px solid #0072B2; outline-offset: 2px; }
+  input[type=range] { flex: 1 1 240px; accent-color: #0072B2; }
+  .estado { font-variant-numeric: tabular-nums; color: #333; font-size: .92rem; min-width: 250px; }
+  details { margin-top: 14px; font-size: .9rem; color: #333; line-height: 1.5; }
+  summary { cursor: pointer; font-weight: 600; }
+  kbd { border: 1px solid #c8c8c8; border-bottom-width: 2px; border-radius: 4px; padding: 0 4px; font-size: .85em; background: #fff; }
+</style>
+</head>
+<body>
+<main>
+  <h1>Recorrido del agente en prueba, del origen al destino</h1>
+  <p>__SUBTITULO__</p>
+  <figure><img id="cuadro" alt="Cuadro de la animación del agente en el entorno de trading"></figure>
+  <div class="controles">
+    <button id="origen" title="Ir al origen" aria-label="Ir al origen">&#x23EE;</button>
+    <button id="atras" title="Cuadro anterior (flecha izquierda)" aria-label="Cuadro anterior">&#x25C0;</button>
+    <button id="reproducir" class="principal" title="Reproducir o pausar (espacio)">&#x25B6; Reproducir</button>
+    <button id="adelante" title="Cuadro siguiente (flecha derecha)" aria-label="Cuadro siguiente">&#x25B6;</button>
+    <button id="destino" title="Ir al destino" aria-label="Ir al destino">&#x23ED;</button>
+    <input id="barra" type="range" min="0" value="0" aria-label="Cuadro">
+    <select id="velocidad" aria-label="Velocidad">
+      <option value="0.5">0.5&times;</option><option value="1" selected>1&times;</option>
+      <option value="2">2&times;</option><option value="4">4&times;</option>
+    </select>
+    <span class="estado" id="estado" aria-live="polite"></span>
+  </div>
+  <details>
+    <summary>Cómo leer cada cuadro</summary>
+    __EXPLICACION__
+  </details>
+</main>
+<script>
+const cuadros = __CUADROS__;
+const fechas = __FECHAS__;
+const fps = __FPS__;
+const img = document.getElementById("cuadro"), barra = document.getElementById("barra");
+const boton = document.getElementById("reproducir"), velocidad = document.getElementById("velocidad");
+const estado = document.getElementById("estado");
+let k = 0, reloj = null;
+barra.max = cuadros.length - 1;
+function mostrar(i) {
+  k = Math.max(0, Math.min(cuadros.length - 1, i));
+  img.src = cuadros[k];
+  barra.value = k;
+  estado.textContent = "Cuadro " + (k + 1) + " de " + cuadros.length + " \\u00b7 " + fechas[k];
+}
+function pausar() { clearInterval(reloj); reloj = null; boton.textContent = "\\u25B6 Reproducir"; }
+function reproducir() {
+  if (k >= cuadros.length - 1) mostrar(0);
+  boton.textContent = "\\u23F8 Pausar";
+  reloj = setInterval(function () {
+    if (k >= cuadros.length - 1) { pausar(); return; }
+    mostrar(k + 1);
+  }, 1000 / (fps * Number(velocidad.value)));
+}
+boton.onclick = function () { reloj ? pausar() : reproducir(); };
+velocidad.onchange = function () { if (reloj) { pausar(); reproducir(); } };
+document.getElementById("origen").onclick = function () { pausar(); mostrar(0); };
+document.getElementById("destino").onclick = function () { pausar(); mostrar(cuadros.length - 1); };
+document.getElementById("atras").onclick = function () { pausar(); mostrar(k - 1); };
+document.getElementById("adelante").onclick = function () { pausar(); mostrar(k + 1); };
+barra.oninput = function () { pausar(); mostrar(Number(barra.value)); };
+document.addEventListener("keydown", function (e) {
+  if (e.target.tagName === "SELECT") return;
+  if (e.code === "Space" && e.target.tagName !== "BUTTON") { e.preventDefault(); reloj ? pausar() : reproducir(); }
+  else if (e.key === "ArrowRight" && e.target !== barra) { pausar(); mostrar(k + 1); }
+  else if (e.key === "ArrowLeft" && e.target !== barra) { pausar(); mostrar(k - 1); }
+});
+mostrar(0);
+</script>
+</body>
+</html>
+"""
+
+EXPLICACION_ANIMACION = """<p>Cada cuadro es <code>env.render()</code> del entorno con <code>render_mode="rgb_array"</code>,
+igual que en los entornos de Gymnasium: el agente recorre el periodo de prueba con la política del modelo
+entrenado, sin exploración, y la animación lo sigue desde el origen (10,000 USDT al inicio) hasta el destino
+(el final del periodo). Entre cuadro y cuadro pasan varias decisiones.</p>
+<p><b>Arriba:</b> el cierre horario de BTCUSDT de los últimos 10 días. El fondo azul marca las horas en largo y
+el bermellón las horas en corto; los triángulos son entradas y las X salidas, con el resultado neto de la
+última. Con una posición abierta se ven su precio de entrada, el take-profit y el stop-loss hasta la próxima
+revisión de 24 horas. El círculo es el agente: blanco en plano, azul en largo, bermellón en corto.</p>
+<p><b>Abajo:</b> el capital del agente contra los benchmarks desde el origen; la zona gris es lo que falta del
+periodo. <b>A la derecha:</b> la última decisión, lo que pasó después y los resultados hasta ese momento,
+incluidos los costos pagados.</p>
+<p>Teclas: <kbd>espacio</kbd> reproduce o pausa; <kbd>&larr;</kbd> y <kbd>&rarr;</kbd> avanzan cuadro por cuadro.</p>"""
+
+
+def animacion_agente(entorno, politica, titulo: str, subtitulo: str, ruta_html: Path, ruta_gif: Path | None = None,
+                     cuadros: int = 120, fps: int = 6, ancho_gif: int = 800, semilla: int = data.SEMILLA) -> list[Path]:
+    """Animación del agente recorriendo un episodio: un HTML interactivo y, si se pide, un GIF.
+
+    entorno se crea con render_mode="rgb_array" y politica recibe la observación y devuelve la acción.
+    Recorre el episodio completo y guarda entorno.render() en el origen, cada vez que avanzan
+    (duración del episodio) / cuadros horas de calendario y en el destino. El HTML trae los cuadros
+    dentro (no necesita internet) con botones para reproducir, pausar, avanzar cuadro por cuadro y
+    una barra para saltar a cualquier fecha. El GIF, para el README, repite la animación sin controles
+    y con ancho_gif píxeles de ancho para que pese menos.
+    """
+    obs, _ = entorno.reset(seed=semilla)
+    entorno.titulo_render = titulo
+    cada = (entorno.horas[entorno.fin] - entorno.horas[entorno.i]) / cuadros
+    imagenes, fechas = [entorno.render()], [f"{entorno.tiempo[entorno.i] + pd.Timedelta(hours=1):%Y-%m-%d %H:%M} UTC"]
+    siguiente, terminado, truncado = entorno.horas[entorno.i] + cada, False, False
+    while not (terminado or truncado):
+        obs, _, terminado, truncado, _ = entorno.step(politica(obs))
+        if entorno.horas[entorno.i] >= siguiente or terminado or truncado:
+            imagenes.append(entorno.render())
+            fechas.append(f"{entorno.tiempo[entorno.i] + pd.Timedelta(hours=1):%Y-%m-%d %H:%M} UTC")
+            while siguiente <= entorno.horas[entorno.i]:  # una malla fija: un cuadro cada `cada` horas
+                siguiente += cada
+
+    paleta = _paleta(imagenes)
+    html = (PLANTILLA_REPRODUCTOR.replace("__TITULO__", titulo).replace("__SUBTITULO__", subtitulo)
+            .replace("__EXPLICACION__", EXPLICACION_ANIMACION).replace("__FPS__", str(fps))
+            .replace("__FECHAS__", json.dumps(fechas))
+            .replace("__CUADROS__", json.dumps([_codificar(c, paleta) for c in imagenes])))
+    ruta_html.parent.mkdir(parents=True, exist_ok=True)
+    ruta_html.write_text(html, encoding="utf-8")
+    rutas = [ruta_html]
+    if ruta_gif is not None:
+        from PIL import Image
+        alto_gif = round(imagenes[0].shape[0] * ancho_gif / imagenes[0].shape[1])
+        reducidos = [Image.fromarray(c).resize((ancho_gif, alto_gif), Image.Resampling.LANCZOS)
+                     .quantize(palette=paleta, dither=Image.Dither.NONE) for c in imagenes]
+        duraciones = [int(1000 / fps)] * (len(reducidos) - 1) + [3000]  # el destino se queda 3 s en pantalla
+        reducidos[0].save(ruta_gif, save_all=True, append_images=reducidos[1:], duration=duraciones, loop=0, optimize=True)
+        rutas.append(ruta_gif)
+    return rutas

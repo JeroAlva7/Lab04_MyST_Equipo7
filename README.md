@@ -127,7 +127,15 @@ que el agente elija otra, recorra otra trayectoria y aprenda de otros datos. Al 
 en macOS cambiaron la configuración elegida en tres de los cuatro folds y el Sharpe medio de prueba en cerca de
 una décima, mucho menos que la desviación del Sharpe entre semillas en la misma computadora (0.68 en DQN y 0.62
 en PPO, en promedio por fold); las conclusiones fueron las mismas. Los artefactos de `artifacts/` salen todos
-de una misma corrida.
+de una misma corrida, la de Windows.
+
+| Prueba, media de los 4 folds | Windows (artefactos del repositorio) | macOS |
+|---|---|---|
+| DQN: retorno total y Sharpe | −20.3 % y −0.77 | −14.4 % y −0.66 |
+| PPO: retorno total y Sharpe | −19.0 % y −0.25 | −22.3 % y −0.38 |
+| Comprar y mantener BTC e indexar al S&P 500 | +64.2 % y +16.9 % | +64.2 % y +16.9 % |
+
+En las dos computadoras ningún agente supera a los benchmarks.
 
 ## Animación del agente
 

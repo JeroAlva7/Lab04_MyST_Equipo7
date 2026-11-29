@@ -120,13 +120,14 @@ minutos; para reentrenar todo se borra `models/`. Desde un clon limpio se entren
 
 Con la misma semilla, `main.py` da exactamente los mismos resultados en la misma computadora. En otra
 computadora (otro sistema operativo o procesador) los datos, el entorno, las líneas base, los benchmarks y el
-análisis exploratorio salen iguales (a lo más cambia el decimal 15), pero los modelos no: PyTorch usa en cada procesador librerías de álgebra
-lineal que suman en distinto orden, así que los pesos difieren en los últimos decimales. En reinforcement
-learning esa diferencia crece, porque basta con que dos acciones casi empaten para que el agente elija otra,
-recorra otra trayectoria y aprenda de otros datos. Al correr el pipeline en Windows y en macOS cambiaron la
-configuración elegida en tres de los cuatro folds y el Sharpe medio de prueba en cerca de una décima, mucho
-menos que la desviación entre semillas en la misma computadora (de 0.6 a 0.9); las conclusiones fueron las mismas. Los
-artefactos de `artifacts/` salen todos de una misma corrida.
+análisis exploratorio salen iguales (a lo más cambia el decimal 15), pero los modelos no: PyTorch usa en cada
+procesador librerías de álgebra lineal que suman en distinto orden, así que los pesos difieren en los últimos
+decimales. En reinforcement learning esa diferencia crece, porque basta con que dos acciones casi empaten para
+que el agente elija otra, recorra otra trayectoria y aprenda de otros datos. Al correr el pipeline en Windows y
+en macOS cambiaron la configuración elegida en tres de los cuatro folds y el Sharpe medio de prueba en cerca de
+una décima, mucho menos que la desviación del Sharpe entre semillas en la misma computadora (0.68 en DQN y 0.62
+en PPO, en promedio por fold); las conclusiones fueron las mismas. Los artefactos de `artifacts/` salen todos
+de una misma corrida.
 
 ## Animación del agente
 

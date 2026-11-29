@@ -256,10 +256,6 @@ class Normalizador:
         z = (variables[self.media.index] - self.media) / self.desviacion
         return z.clip(-self.LIMITE, self.LIMITE)
 
-    def a_dict(self) -> dict:
-        """Estadísticos en un formato que se puede guardar como JSON."""
-        return {"media": self.media.to_dict(), "desviacion": self.desviacion.to_dict(), "limite": self.LIMITE}
-
 
 @dataclass
 class ParteFold:

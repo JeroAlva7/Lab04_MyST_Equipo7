@@ -22,8 +22,10 @@ Alcance completo: se implementan todos los componentes que exigen los lineamient
   semillas por fold (sección 3.5).
 - Protocolo walk-forward de cuatro folds con un modelo por fold (sección 3.6), benchmarks y métricas
   (sección 3.7), artefactos obligatorios (sección 3.8) y las cuatro pruebas de pytest (sección 3.11).
-- Ablación por familias de variables, sensibilidad a la resolución intrabarra y al retraso de una barra, y
-  respuesta a las preguntas de análisis (apartado 4).
+- Ablación por familias de variables; sensibilidad a la resolución intrabarra, al retraso de una barra y a los
+  costos (sin costos y con el doble); y respuesta a las preguntas de análisis (apartado 4).
+- Animación interactiva del agente en cada periodo de prueba, armada con `render()` del entorno, como en los
+  entornos de Gymnasium.
 
 ## Descripción
 
@@ -103,9 +105,12 @@ pytest
    `worst_trades_test.csv` (las tres operaciones con mayor pérdida y el estado al entrar),
    `worst_drawdown_test.png` (precio y acciones del agente en su peor drawdown) y `correlation_btc_test.csv`.
 5. Experimentos: ablación por familias de variables con el algoritmo principal (60 modelos más: 5 familias,
-   4 folds, 3 semillas) y sensibilidad a la regla intrabarra y al retraso de una barra, que evalúa los modelos
-   ya entrenados sin reentrenarlos: `ablation_results.csv`, `ablation_summary.csv`,
-   `sensitivity_results.csv` y `sensitivity_summary.csv`.
+   4 folds, 3 semillas) y sensibilidades, que evalúan los modelos ya entrenados sin reentrenarlos: la regla
+   intrabarra contraria, un retraso de una barra en los datos, sin costos (el resultado bruto) y con el doble
+   de costo (0.25 % por lado, como un deslizamiento de otro 0.125 %). Escribe `ablation_results.csv`,
+   `ablation_summary.csv`, `sensitivity_results.csv` y `sensitivity_summary.csv`.
+6. Animación del agente principal recorriendo cada periodo de prueba (unos minutos):
+   `agent_animation_test_fold_k.html` y `agent_animation_test_fold_4.gif` (ver «Animación del agente»).
 
 Los modelos se guardan en `models/`, que no se sube al repositorio. Si `main.py` se vuelve a correr, los
 modelos con la misma configuración se cargan en vez de entrenarse otra vez y todo el pipeline tarda unos
@@ -122,6 +127,24 @@ recorra otra trayectoria y aprenda de otros datos. Al correr el pipeline en Wind
 configuración elegida en tres de los cuatro folds y el Sharpe medio de prueba en cerca de una décima, mucho
 menos que la desviación entre semillas en la misma computadora (de 0.6 a 0.9); las conclusiones fueron las mismas. Los
 artefactos de `artifacts/` salen todos de una misma corrida.
+
+## Animación del agente
+
+Como el agente que cruza el lago en FrozenLake, la animación sigue al agente principal (DQN con la
+configuración elegida y la semilla 42, el mismo de `trade_log_fold_k.csv`) desde el origen, con 10,000 USDT
+al inicio de la prueba, hasta el destino, el final del periodo, o hasta la ruina si antes el capital cae a
+la mitad. Cada cuadro es `env.render()` del entorno creado con `render_mode="rgb_array"`:
+
+- Arriba, el precio de los últimos 10 días con las horas en largo (azul) y en corto (bermellón), las
+  entradas, las salidas y, si hay una posición abierta, su stop-loss y su take-profit hasta la revisión.
+- Abajo, el capital del agente contra comprar y mantener BTC e indexar al S&P 500 desde el origen.
+- A la derecha, la última decisión, lo que pasó después, el resultado y los costos pagados hasta ese momento.
+
+![Animación del agente DQN en la prueba del fold 4](artifacts/agent_animation_test_fold_4.gif)
+
+Las versiones interactivas, una por fold, están en `artifacts/agent_animation_test_fold_k.html`: se abren
+en el navegador sin internet y tienen botones para reproducir, pausar, avanzar cuadro por cuadro y saltar a
+cualquier fecha.
 
 ## Datos
 
@@ -142,6 +165,8 @@ Se usó Claude (Anthropic) como asistente, conforme a la política de la secció
 - Propuesta de las pruebas de `tests/`, con las operaciones de referencia calculadas a mano.
 - Cálculos de apoyo para las decisiones de diseño: frecuencia de salidas por stop y take-profit con barreras
   fijas y escaladas por volatilidad, y el costo de cerrar y reabrir cada 24 horas.
+- Propuesta del `render()` del entorno, de la animación del agente y de los escenarios de costos de las
+  sensibilidades.
 
 Las decisiones de diseño del entorno (acciones, revisión a las 24 horas, barreras y episodio) las tomó el
 equipo con las cifras del análisis exploratorio. El código se ejecutó en las computadoras de los integrantes

@@ -140,11 +140,15 @@ pytest
 
 Los modelos se guardan en `models/`, que no se sube al repositorio. Si `main.py` se vuelve a correr, los
 modelos con la misma configuración se cargan en vez de entrenarse otra vez y todo el pipeline tarda unos
-minutos; para reentrenar todo se borra `models/`. Desde un clon limpio se entrena todo.
+minutos; para reentrenar todo se borra `models/`. Desde un clon limpio se entrena todo: en esa misma laptop
+tarda unos 80 minutos (43 de la búsqueda, 24 de la ablación y 11 de las animaciones) si no está ocupada con
+otros programas, y puede tardar el doble si lo está.
 
 ### Reproducibilidad entre computadoras
 
-Con la misma semilla, `main.py` da exactamente los mismos resultados en la misma computadora. En otra
+Con la misma semilla, `main.py` da exactamente los mismos resultados en la misma computadora: lo comprobamos
+desde un clon limpio, que volvió a entrenar los 156 modelos, y todas las cifras de `artifacts/` salieron
+iguales (solo cambió la columna de segundos de `validation_results`). En otra
 computadora (otro sistema operativo o procesador) los datos, el entorno, las líneas base, los benchmarks y el
 análisis exploratorio salen iguales (a lo más cambia el decimal 15), pero los modelos no: PyTorch usa en cada
 procesador librerías de álgebra lineal que suman en distinto orden, así que los pesos difieren en los últimos

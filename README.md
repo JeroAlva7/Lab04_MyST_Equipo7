@@ -21,7 +21,8 @@ Alcance completo: se implementan todos los componentes que exigen los lineamient
 - Entrenamiento con Stable-Baselines3: DQN como algoritmo principal y PPO como segundo algoritmo, con varias
   semillas por fold (sección 3.5).
 - Protocolo walk-forward de cuatro folds con un modelo por fold (sección 3.6), benchmarks y métricas
-  (sección 3.7), artefactos obligatorios (sección 3.8) y las cuatro pruebas de pytest (sección 3.11).
+  (sección 3.7), artefactos obligatorios (sección 3.8) y las cuatro pruebas obligatorias de pytest (sección
+  3.11), entre 28 pruebas en total.
 - Ablación por familias de variables; sensibilidad a la resolución intrabarra, al retraso de una barra y a los
   costos (sin costos y con el doble); y respuesta a las preguntas de análisis (apartado 4).
 - Animación interactiva del agente en cada periodo de prueba, armada con `render()` del entorno, como en los
@@ -104,10 +105,20 @@ pipeline corra con un solo comando, sin descargas manuales.
 
 Requiere Python 3.12 o 3.13 (se probó con 3.12 en Windows y con 3.13 en macOS).
 
+Windows (PowerShell):
+
 ```powershell
 py -3.12 -m venv .venv
-.\.venv\Scripts\Activate.ps1      # Windows (PowerShell)
-# source .venv/bin/activate       # macOS / Linux
+Set-ExecutionPolicy -Scope Process -ExecutionPolicy RemoteSigned   # permite activar el entorno en esta ventana
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+macOS o Linux:
+
+```bash
+python3.12 -m venv .venv          # o python3.13
+source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
